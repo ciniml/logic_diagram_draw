@@ -1,24 +1,40 @@
 /**
- * レイアウト済みダイアグラムの SVG 描画 + パン/ズーム + ノードのドラッグ移動。
+ * レイアウト済みダイアグラムの SVG 描画 + パン/ズーム + ノードのドラッグ移動 + 選択。
  * DiagramContents は描画のみの純粋コンポーネントで、SVG エクスポートにも使う。
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { EdgeNodeRef, LaidOutDiagram, LaidOutNode, Point } from '../layout/layout';
+import type { EdgeNodeRef, LaidOutDiagram, LaidOutEdge, LaidOutNode, Point } from '../layout/layout';
+
+export type Selection = { kind: 'node'; key: string } | { kind: 'net'; key: string } | null;
+
+/** エッジのスタイルキー(名前付きネットはネット名、無名はエッジ ID) */
+export const edgeStyleKey = (edge: LaidOutEdge): string => edge.netName ?? edge.id;
+
+export interface DiagramStyles {
+  /** ノードキー → 塗り色 */
+  nodeColors?: Record<string, string>;
+  /** ネットキー → 配線色 */
+  netColors?: Record<string, string>;
+}
 
 interface NodeHandlers {
   onNodePointerDown?: (node: LaidOutNode, e: React.PointerEvent<SVGGElement>) => void;
   onNodeDoubleClick?: (node: LaidOutNode) => void;
+  onEdgeClick?: (edge: LaidOutEdge) => void;
 }
 
-const CellBody = ({ node }: { node: LaidOutNode }) => (
+const DEFAULT_EDGE_COLOR = '#2266aa';
+const SELECT_COLOR = '#e6631c';
+
+const CellBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string; selected: boolean }) => (
   <>
     <rect
       width={node.width}
       height={node.height}
-      fill="#fff"
-      stroke="#333"
-      strokeWidth={1.5}
+      fill={fill ?? '#fff'}
+      stroke={selected ? SELECT_COLOR : '#333'}
+      strokeWidth={selected ? 2.5 : 1.5}
       rx={2}
     />
     <text
@@ -53,7 +69,7 @@ const CellBody = ({ node }: { node: LaidOutNode }) => (
   </>
 );
 
-const ModulePortBody = ({ node }: { node: LaidOutNode }) => {
+const ModulePortBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string; selected: boolean }) => {
   const isInput = node.kind === 'modulePortIn';
   const w = node.width;
   const h = node.height;
@@ -65,9 +81,9 @@ const ModulePortBody = ({ node }: { node: LaidOutNode }) => {
     <>
       <polygon
         points={points}
-        fill={isInput ? '#e8f1fb' : '#fbeee8'}
-        stroke="#333"
-        strokeWidth={1.2}
+        fill={fill ?? (isInput ? '#e8f1fb' : '#fbeee8')}
+        stroke={selected ? SELECT_COLOR : '#333'}
+        strokeWidth={selected ? 2.4 : 1.2}
       />
       <text
         x={w / 2}
@@ -85,11 +101,16 @@ const ModulePortBody = ({ node }: { node: LaidOutNode }) => {
 
 export const DiagramContents = ({
   diagram,
+  styles,
+  selection,
   dragPos,
   onNodePointerDown,
   onNodeDoubleClick,
+  onEdgeClick,
 }: {
   diagram: LaidOutDiagram;
+  styles?: DiagramStyles;
+  selection?: Selection;
   /** ドラッグ中ノードの一時座標(key → 座標) */
   dragPos?: { key: string; x: number; y: number } | null;
 } & NodeHandlers) => {
@@ -114,69 +135,99 @@ export const DiagramContents = ({
   };
 
   return (
-  <>
-    {diagram.edges.map((edge) => {
-      // ドラッグ中ノードに接続するエッジは、確定までポート間の直線で追従させる
-      if (dragPos && (edge.from.nodeKey === dragPos.key || edge.to.nodeKey === dragPos.key)) {
-        const a = endpointAbs(edge.from);
-        const b = endpointAbs(edge.to);
-        if (!a || !b) return null;
+    <>
+      {diagram.edges.map((edge) => {
+        const key = edgeStyleKey(edge);
+        const selected = selection?.kind === 'net' && selection.key === key;
+        const color = selected ? SELECT_COLOR : (styles?.netColors?.[key] ?? DEFAULT_EDGE_COLOR);
+        const width = (edge.bitWidth > 1 ? 2.5 : 1.2) + (selected ? 0.8 : 0);
+
+        // ドラッグ中ノードに接続するエッジは、確定までポート間の直線で追従させる
+        if (dragPos && (edge.from.nodeKey === dragPos.key || edge.to.nodeKey === dragPos.key)) {
+          const a = endpointAbs(edge.from);
+          const b = endpointAbs(edge.to);
+          if (!a || !b) return null;
+          return (
+            <line
+              key={edge.id}
+              x1={a.x}
+              y1={a.y}
+              x2={b.x}
+              y2={b.y}
+              stroke={color}
+              strokeWidth={width}
+              strokeDasharray="5 3"
+              opacity={0.7}
+            />
+          );
+        }
+        return edge.sections.map((points, i) => {
+          const pointsAttr = points.map((p) => `${p.x},${p.y}`).join(' ');
+          return (
+            <g key={`${edge.id}:${i}`}>
+              <polyline points={pointsAttr} fill="none" stroke={color} strokeWidth={width}>
+                <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
+              </polyline>
+              {onEdgeClick && (
+                // クリック判定用の透明な太線
+                <polyline
+                  points={pointsAttr}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={9}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEdgeClick(edge);
+                  }}
+                />
+              )}
+              {edge.bitWidth > 1 && (
+                <text x={points[0].x + 6} y={points[0].y - 4} fontSize={8} fill={color}>
+                  {edge.bitWidth}
+                </text>
+              )}
+            </g>
+          );
+        });
+      })}
+      {diagram.nodes.map((node) => {
+        const pos = dragPos?.key === node.key ? dragPos : node;
+        const selected = selection?.kind === 'node' && selection.key === node.key;
+        const fill = styles?.nodeColors?.[node.key];
         return (
-          <line
-            key={edge.id}
-            x1={a.x}
-            y1={a.y}
-            x2={b.x}
-            y2={b.y}
-            stroke="#2266aa"
-            strokeWidth={edge.bitWidth > 1 ? 2.5 : 1.2}
-            strokeDasharray="5 3"
-            opacity={0.7}
-          />
-        );
-      }
-      return edge.sections.map((points, i) => (
-        <g key={`${edge.id}:${i}`}>
-          <polyline
-            points={points.map((p) => `${p.x},${p.y}`).join(' ')}
-            fill="none"
-            stroke="#2266aa"
-            strokeWidth={edge.bitWidth > 1 ? 2.5 : 1.2}
+          <g
+            key={node.id}
+            transform={`translate(${pos.x}, ${pos.y})`}
+            style={onNodePointerDown ? { cursor: 'move' } : undefined}
+            onPointerDown={onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined}
+            onDoubleClick={onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined}
           >
-            <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
-          </polyline>
-          {edge.bitWidth > 1 && (
-            <text x={points[0].x + 6} y={points[0].y - 4} fontSize={8} fill="#2266aa">
-              {edge.bitWidth}
-            </text>
-          )}
-        </g>
-      ));
-    })}
-    {diagram.nodes.map((node) => {
-      const pos = dragPos?.key === node.key ? dragPos : node;
-      return (
-        <g
-          key={node.id}
-          transform={`translate(${pos.x}, ${pos.y})`}
-          style={onNodePointerDown ? { cursor: 'move' } : undefined}
-          onPointerDown={onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined}
-          onDoubleClick={onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined}
-        >
-          {node.kind === 'cell' ? <CellBody node={node} /> : <ModulePortBody node={node} />}
-        </g>
-      );
-    })}
-  </>
+            {node.kind === 'cell' ? (
+              <CellBody node={node} fill={fill} selected={selected} />
+            ) : (
+              <ModulePortBody node={node} fill={fill} selected={selected} />
+            )}
+          </g>
+        );
+      })}
+    </>
   );
 };
 
 export const SchematicView = ({
   diagram,
+  styles,
+  selection,
+  onSelect,
   onNodeMoved,
   onCellDoubleClick,
 }: {
   diagram: LaidOutDiagram;
+  styles?: DiagramStyles;
+  selection?: Selection;
+  /** ノード/ネットのクリック選択(null は選択解除) */
+  onSelect?: (selection: Selection) => void;
   /** ノードのドラッグ確定時(スタイル文書へ保存する) */
   onNodeMoved?: (key: string, x: number, y: number) => void;
   /** セルのダブルクリック(階層下降に使う) */
@@ -214,7 +265,6 @@ export const SchematicView = ({
 
   const onNodePointerDown = useCallback(
     (node: LaidOutNode, e: React.PointerEvent<SVGGElement>) => {
-      if (!onNodeMoved) return;
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
       dragState.current = {
@@ -225,7 +275,7 @@ export const SchematicView = ({
         origY: node.y,
       };
     },
-    [onNodeMoved],
+    [],
   );
 
   const onPointerDown = useCallback(
@@ -240,6 +290,7 @@ export const SchematicView = ({
     (e: React.PointerEvent<SVGSVGElement>) => {
       const drag = dragState.current;
       if (drag) {
+        if (!onNodeMoved) return;
         setDragPos({
           key: drag.key,
           x: drag.origX + (e.clientX - drag.startX) / view.scale,
@@ -256,25 +307,38 @@ export const SchematicView = ({
         }));
       }
     },
-    [view.scale],
+    [onNodeMoved, view.scale],
   );
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       const drag = dragState.current;
-      if (drag && onNodeMoved) {
-        const x = drag.origX + (e.clientX - drag.startX) / view.scale;
-        const y = drag.origY + (e.clientY - drag.startY) / view.scale;
-        // クリックとの区別: 実際に動いたときだけ確定する
-        if (Math.abs(x - drag.origX) > 1 || Math.abs(y - drag.origY) > 1) {
-          onNodeMoved(drag.key, x, y);
+      if (drag) {
+        const dx = (e.clientX - drag.startX) / view.scale;
+        const dy = (e.clientY - drag.startY) / view.scale;
+        // 動かなければ選択、動いたら移動確定
+        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
+          onSelect?.({ kind: 'node', key: drag.key });
+        } else if (onNodeMoved) {
+          onNodeMoved(drag.key, drag.origX + dx, drag.origY + dy);
         }
+      } else if (panState.current) {
+        const moved =
+          Math.abs(e.clientX - panState.current.startX) +
+          Math.abs(e.clientY - panState.current.startY);
+        // 背景のクリック(パンなし)は選択解除
+        if (moved <= 2) onSelect?.(null);
       }
       dragState.current = null;
       panState.current = null;
       setDragPos(null);
     },
-    [onNodeMoved, view.scale],
+    [onNodeMoved, onSelect, view.scale],
+  );
+
+  const onEdgeClick = useCallback(
+    (edge: LaidOutEdge) => onSelect?.({ kind: 'net', key: edgeStyleKey(edge) }),
+    [onSelect],
   );
 
   return (
@@ -289,9 +353,12 @@ export const SchematicView = ({
       <g transform={`translate(${view.x}, ${view.y}) scale(${view.scale})`}>
         <DiagramContents
           diagram={diagram}
+          styles={styles}
+          selection={selection}
           dragPos={dragPos}
-          onNodePointerDown={onNodeMoved ? onNodePointerDown : undefined}
+          onNodePointerDown={onNodePointerDown}
           onNodeDoubleClick={onCellDoubleClick}
+          onEdgeClick={onSelect ? onEdgeClick : undefined}
         />
       </g>
     </svg>

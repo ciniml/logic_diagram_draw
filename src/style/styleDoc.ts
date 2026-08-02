@@ -19,13 +19,22 @@ export interface CellHint {
 }
 
 export interface NodeStyle {
-  x: number;
-  y: number;
+  /** 座標は未指定でもよい(色だけ付けたノードなど) */
+  x?: number;
+  y?: number;
+  /** セル本体の塗り色 */
+  color?: string;
   hint?: CellHint;
+}
+
+/** ネット(配線)のスタイル。キーはネット名(無名ネットはエッジ ID) */
+export interface NetStyle {
+  color?: string;
 }
 
 export interface ModuleStyle {
   nodes: Record<string, NodeStyle>;
+  nets?: Record<string, NetStyle>;
 }
 
 export interface StyleDoc {
@@ -55,6 +64,52 @@ export const withModuleNodes = (
     },
   },
 });
+
+export const getModuleNets = (
+  doc: StyleDoc,
+  moduleName: string,
+): Record<string, NetStyle> | undefined => doc.modules[moduleName]?.nets;
+
+/** 1 ノードのスタイルへ部分更新を適用した新しい文書を返す */
+export const withNodeStyle = (
+  doc: StyleDoc,
+  moduleName: string,
+  key: string,
+  patch: Partial<NodeStyle>,
+): StyleDoc => {
+  const mod = doc.modules[moduleName];
+  return {
+    ...doc,
+    modules: {
+      ...doc.modules,
+      [moduleName]: {
+        ...mod,
+        nodes: { ...mod?.nodes, [key]: { ...mod?.nodes[key], ...patch } },
+      },
+    },
+  };
+};
+
+/** 1 ネットのスタイルへ部分更新を適用した新しい文書を返す */
+export const withNetStyle = (
+  doc: StyleDoc,
+  moduleName: string,
+  netKey: string,
+  patch: Partial<NetStyle>,
+): StyleDoc => {
+  const mod = doc.modules[moduleName];
+  return {
+    ...doc,
+    modules: {
+      ...doc.modules,
+      [moduleName]: {
+        ...mod,
+        nodes: mod?.nodes ?? {},
+        nets: { ...mod?.nets, [netKey]: { ...mod?.nets?.[netKey], ...patch } },
+      },
+    },
+  };
+};
 
 /** 復旧された改名(from → to)をスタイル文書のキーへ反映した新しい文書を返す */
 export const renameModuleNodes = (

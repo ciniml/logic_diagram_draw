@@ -6,16 +6,16 @@
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { LaidOutDiagram } from '../layout/layout';
-import { DiagramContents } from '../components/SchematicView';
+import { DiagramContents, type DiagramStyles } from '../components/SchematicView';
 
 const PAD = 10;
 
-export const diagramToSvgString = (diagram: LaidOutDiagram): string => {
+export const diagramToSvgString = (diagram: LaidOutDiagram, styles?: DiagramStyles): string => {
   const w = Math.ceil(diagram.width + PAD * 2);
   const h = Math.ceil(diagram.height + PAD * 2);
   const body = renderToStaticMarkup(
     <g transform={`translate(${PAD}, ${PAD})`}>
-      <DiagramContents diagram={diagram} />
+      <DiagramContents diagram={diagram} styles={styles} />
     </g>,
   );
   return (
@@ -27,8 +27,12 @@ export const diagramToSvgString = (diagram: LaidOutDiagram): string => {
   );
 };
 
-export const diagramToPngBlob = (diagram: LaidOutDiagram, scale = 2): Promise<Blob> => {
-  const svg = diagramToSvgString(diagram);
+export const diagramToPngBlob = (
+  diagram: LaidOutDiagram,
+  styles?: DiagramStyles,
+  scale = 2,
+): Promise<Blob> => {
+  const svg = diagramToSvgString(diagram, styles);
   const w = Math.ceil(diagram.width + PAD * 2);
   const h = Math.ceil(diagram.height + PAD * 2);
   return new Promise((resolve, reject) => {

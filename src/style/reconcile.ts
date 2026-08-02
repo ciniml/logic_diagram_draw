@@ -65,8 +65,11 @@ export const reconcileStyle = (
   const positions: Record<string, { x: number; y: number }> = {};
   const unmatchedStyle: [string, NodeStyle][] = [];
   for (const [key, style] of Object.entries(styleNodes)) {
-    if (currentKeys.has(key)) positions[key] = { x: style.x, y: style.y };
-    else unmatchedStyle.push([key, style]);
+    if (currentKeys.has(key)) {
+      if (style.x !== undefined && style.y !== undefined) {
+        positions[key] = { x: style.x, y: style.y };
+      }
+    } else unmatchedStyle.push([key, style]);
   }
 
   // ヒントによる復旧: 「座標が未割当のセル」×「ヒント付き孤児」の全組み合わせを
@@ -92,7 +95,9 @@ export const reconcileStyle = (
     if (usedFrom.has(c.from) || usedTo.has(c.to)) continue;
     usedFrom.add(c.from);
     usedTo.add(c.to);
-    positions[c.to] = { x: c.style.x, y: c.style.y };
+    if (c.style.x !== undefined && c.style.y !== undefined) {
+      positions[c.to] = { x: c.style.x, y: c.style.y };
+    }
     recovered.push({ from: c.from, to: c.to });
   }
 

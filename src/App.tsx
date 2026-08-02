@@ -3,15 +3,18 @@ import './App.css';
 import { createDefaultRegistry } from './netlist/registry';
 import type { Netlist } from './netlist/model';
 import { layoutModule, type LaidOutDiagram, type LaidOutNode } from './layout/layout';
-import { SchematicView } from './components/SchematicView';
+import { SchematicView, type DiagramStyles, type Selection } from './components/SchematicView';
 import { sampleCounterJson } from './samples/counter';
 import {
   emptyStyleDoc,
+  getModuleNets,
   getModuleNodes,
   parseStyleDoc,
   renameModuleNodes,
   serializeStyleDoc,
   withModuleNodes,
+  withNetStyle,
+  withNodeStyle,
   type StyleDoc,
 } from './style/styleDoc';
 import { computeCellHints, reconcileStyle } from './style/reconcile';
@@ -40,6 +43,7 @@ export default function App() {
   const [diagram, setDiagram] = useState<LaidOutDiagram | null>(null);
   const [styleDoc, setStyleDoc] = useState<StyleDoc>(emptyStyleDoc());
   const [orphans, setOrphans] = useState<string[]>([]);
+  const [selection, setSelection] = useState<Selection>(null);
   const [notice, setNotice] = useState<string>('');
   const [error, setError] = useState<string>('');
 
@@ -53,6 +57,7 @@ export default function App() {
       setNetlist(nl);
       const top = nl.topModule ?? Object.keys(nl.modules)[0];
       setModulePath(top ? [top] : []);
+      setSelection(null);
       setError('');
       setNotice('');
     } catch (e) {
@@ -103,6 +108,38 @@ export default function App() {
     };
   }, [netlist, moduleName, styleDoc]);
 
+  const diagramStyles = useMemo<DiagramStyles>(() => {
+    const nodes = getModuleNodes(styleDoc, moduleName) ?? {};
+    const nodeColors: Record<string, string> = {};
+    for (const [key, style] of Object.entries(nodes)) {
+      if (style.color) nodeColors[key] = style.color;
+    }
+    const netColors: Record<string, string> = {};
+    for (const [key, style] of Object.entries(getModuleNets(styleDoc, moduleName) ?? {})) {
+      if (style.color) netColors[key] = style.color;
+    }
+    return { nodeColors, netColors };
+  }, [styleDoc, moduleName]);
+
+  const selectionColor =
+    selection?.kind === 'node'
+      ? (diagramStyles.nodeColors?.[selection.key] ?? '')
+      : selection?.kind === 'net'
+        ? (diagramStyles.netColors?.[selection.key] ?? '')
+        : '';
+
+  const setSelectionColor = useCallback(
+    (color: string | undefined) => {
+      if (!selection) return;
+      setStyleDoc((prev) =>
+        selection.kind === 'node'
+          ? withNodeStyle(prev, moduleName, selection.key, { color })
+          : withNetStyle(prev, moduleName, selection.key, { color }),
+      );
+    },
+    [selection, moduleName],
+  );
+
   /** ドラッグ確定: 現在の全ノード座標 + 移動先をスタイル文書へ記録 */
   const onNodeMoved = useCallback(
     (key: string, x: number, y: number) => {
@@ -110,11 +147,17 @@ export default function App() {
       if (!diagram || !module) return;
       // 全ノードの座標に加え、改名復旧用のヒント(種別 + 接続ネット名)も記録する
       const hints = computeCellHints(module);
-      const nodes = Object.fromEntries(
-        diagram.nodes.map((n) => [n.key, { x: n.x, y: n.y, hint: hints.get(n.key) }]),
-      );
-      nodes[key] = { ...nodes[key], x, y };
-      setStyleDoc((prev) => withModuleNodes(prev, moduleName, nodes));
+      setStyleDoc((prev) => {
+        const prevNodes = getModuleNodes(prev, moduleName) ?? {};
+        const nodes = Object.fromEntries(
+          diagram.nodes.map((n) => [
+            n.key,
+            { ...prevNodes[n.key], x: n.x, y: n.y, hint: hints.get(n.key) },
+          ]),
+        );
+        nodes[key] = { ...nodes[key], x, y };
+        return withModuleNodes(prev, moduleName, nodes);
+      });
     },
     [diagram, netlist, moduleName],
   );
@@ -150,19 +193,19 @@ export default function App() {
   const exportSvg = useCallback(() => {
     if (!diagram) return;
     downloadBlob(
-      new Blob([diagramToSvgString(diagram)], { type: 'image/svg+xml' }),
+      new Blob([diagramToSvgString(diagram, diagramStyles)], { type: 'image/svg+xml' }),
       `${baseName}.${moduleName}.svg`,
     );
-  }, [diagram, baseName, moduleName]);
+  }, [diagram, diagramStyles, baseName, moduleName]);
 
   const exportPng = useCallback(async () => {
     if (!diagram) return;
     try {
-      downloadBlob(await diagramToPngBlob(diagram), `${baseName}.${moduleName}.png`);
+      downloadBlob(await diagramToPngBlob(diagram, diagramStyles), `${baseName}.${moduleName}.png`);
     } catch (e) {
       setError(`PNG export failed: ${(e as Error).message}`);
     }
-  }, [diagram, baseName, moduleName]);
+  }, [diagram, diagramStyles, baseName, moduleName]);
 
   return (
     <div className="app">
@@ -224,6 +267,9 @@ export default function App() {
         {diagram ? (
           <SchematicView
             diagram={diagram}
+            styles={diagramStyles}
+            selection={selection}
+            onSelect={setSelection}
             onNodeMoved={onNodeMoved}
             onCellDoubleClick={onCellDoubleClick}
           />
@@ -231,6 +277,24 @@ export default function App() {
           <div className="placeholder">
             Yosys の <code>write_json</code> 出力などのネットリストを開いてください
           </div>
+        )}
+        {selection && (
+          <aside className="prop-panel">
+            <div className="prop-title">
+              {selection.kind === 'node' ? 'ノード' : 'ネット'}: <code>{selection.key}</code>
+            </div>
+            <label className="prop-row">
+              色
+              <input
+                type="color"
+                value={selectionColor || (selection.kind === 'net' ? '#2266aa' : '#ffffff')}
+                onChange={(e) => setSelectionColor(e.target.value)}
+              />
+            </label>
+            <button onClick={() => setSelectionColor(undefined)} disabled={!selectionColor}>
+              色をクリア
+            </button>
+          </aside>
         )}
       </main>
     </div>
