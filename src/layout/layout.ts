@@ -11,7 +11,13 @@ import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs';
 import type { Module } from '../netlist/model';
 import { extractEdges, type Endpoint } from '../netlist/connectivity';
-import { resolveSymbol, resolveSymbolDef, type SymbolDef } from '../symbols/symbols';
+import {
+  createSymbolContext,
+  resolveSymbol,
+  resolveSymbolFor,
+  type SymbolContext,
+  type SymbolDef,
+} from '../symbols/symbols';
 
 export interface LaidOutPort {
   name: string;
@@ -92,6 +98,7 @@ export const styleKeyOfModulePort = (portName: string) => `port:${portName}`;
 export const layoutModule = async (
   module: Module,
   positions?: Record<string, { x: number; y: number }>,
+  symbolCtx: SymbolContext = createSymbolContext(),
 ): Promise<LaidOutDiagram> => {
   const elk = new ELK();
   const children: ElkNode[] = [];
@@ -99,7 +106,9 @@ export const layoutModule = async (
   const portNameById = new Map<string, string>();
 
   for (const cell of module.cells) {
-    const symbolDef = resolveSymbolDef(
+    const symbolDef = resolveSymbolFor(
+      symbolCtx,
+      styleKeyOfCell(cell.name),
       cell.type,
       cell.ports.map((p) => p.name),
     );
@@ -237,7 +246,9 @@ export const layoutModule = async (
         name: cell.name,
         cellType: cell.type,
         symbol:
-          resolveSymbolDef(
+          resolveSymbolFor(
+            symbolCtx,
+            styleKeyOfCell(cell.name),
             cell.type,
             cell.ports.map((p) => p.name),
           ) ?? undefined,

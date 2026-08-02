@@ -18,6 +18,12 @@ import {
   type StyleDoc,
 } from './style/styleDoc';
 import { computeCellHints, reconcileStyle } from './style/reconcile';
+import {
+  createSymbolContext,
+  parseSymbolLibrary,
+  pinsMatch,
+  type SymbolLibraryFile,
+} from './symbols/symbols';
 import { diagramToPngBlob, diagramToSvgString, downloadBlob } from './export/exportImage';
 
 const registry = createDefaultRegistry();
@@ -44,6 +50,7 @@ export default function App() {
   const [styleDoc, setStyleDoc] = useState<StyleDoc>(emptyStyleDoc());
   const [orphans, setOrphans] = useState<string[]>([]);
   const [selection, setSelection] = useState<Selection>(null);
+  const [symbolLibrary, setSymbolLibrary] = useState<SymbolLibraryFile | undefined>(undefined);
   const [notice, setNotice] = useState<string>('');
   const [error, setError] = useState<string>('');
 
@@ -77,6 +84,14 @@ export default function App() {
     }
   }, [loadNetlist]);
 
+  const symbolCtx = useMemo(() => {
+    const overrides: Record<string, string> = {};
+    for (const [key, style] of Object.entries(getModuleNodes(styleDoc, moduleName) ?? {})) {
+      if (style.symbol) overrides[key] = style.symbol;
+    }
+    return createSymbolContext(symbolLibrary, overrides);
+  }, [styleDoc, moduleName, symbolLibrary]);
+
   useEffect(() => {
     const module = netlist?.modules[moduleName];
     if (!module) {
@@ -96,7 +111,7 @@ export default function App() {
     }
     setOrphans(orphans);
     let cancelled = false;
-    layoutModule(module, positions)
+    layoutModule(module, positions, symbolCtx)
       .then((d) => {
         if (!cancelled) setDiagram(d);
       })
@@ -106,7 +121,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [netlist, moduleName, styleDoc]);
+  }, [netlist, moduleName, styleDoc, symbolCtx]);
 
   const diagramStyles = useMemo<DiagramStyles>(() => {
     const nodes = getModuleNodes(styleDoc, moduleName) ?? {};
@@ -172,6 +187,43 @@ export default function App() {
     [netlist],
   );
 
+  const loadSymbols = useCallback(async () => {
+    const picked = await pickTextFile('.json');
+    if (!picked) return;
+    try {
+      setSymbolLibrary(parseSymbolLibrary(picked.content));
+      setNotice('シンボルライブラリを読み込みました');
+      setError('');
+    } catch (e) {
+      setError(`symbol library load failed: ${(e as Error).message}`);
+    }
+  }, []);
+
+  /** 選択中セルの情報(シンボル割付 UI 用) */
+  const selectedCell = useMemo(() => {
+    if (selection?.kind !== 'node') return null;
+    const cell = netlist?.modules[moduleName]?.cells.find((c) => c.name === selection.key);
+    if (!cell) return null;
+    const portNames = cell.ports.map((p) => p.name);
+    const candidates = [...symbolCtx.symbols.values()]
+      .filter((def) => pinsMatch(def, portNames))
+      .map((def) => def.id);
+    const assigned = getModuleNodes(styleDoc, moduleName)?.[selection.key]?.symbol ?? '';
+    return { cell, candidates, assigned };
+  }, [selection, netlist, moduleName, symbolCtx, styleDoc]);
+
+  const setSelectionSymbol = useCallback(
+    (symbolId: string) => {
+      if (selection?.kind !== 'node') return;
+      setStyleDoc((prev) =>
+        withNodeStyle(prev, moduleName, selection.key, {
+          symbol: symbolId === '' ? undefined : symbolId,
+        }),
+      );
+    },
+    [selection, moduleName],
+  );
+
   const saveStyle = useCallback(() => {
     downloadBlob(
       new Blob([serializeStyleDoc(styleDoc)], { type: 'application/json' }),
@@ -227,6 +279,7 @@ export default function App() {
             <span className="separator" />
             <button onClick={saveStyle}>スタイル保存</button>
             <button onClick={loadStyle}>スタイル読込</button>
+            <button onClick={loadSymbols}>シンボル読込</button>
             <span className="separator" />
             <button onClick={exportSvg} disabled={!diagram}>
               SVG
@@ -294,6 +347,23 @@ export default function App() {
             <button onClick={() => setSelectionColor(undefined)} disabled={!selectionColor}>
               色をクリア
             </button>
+            {selectedCell && (
+              <label className="prop-row">
+                シンボル
+                <select
+                  value={selectedCell.assigned}
+                  onChange={(e) => setSelectionSymbol(e.target.value)}
+                >
+                  <option value="">自動</option>
+                  <option value="none">箱</option>
+                  {selectedCell.candidates.map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </aside>
         )}
       </main>

@@ -116,29 +116,95 @@ const DFF: SymbolDef = {
   ],
 };
 
-/** セル種別 → シンボルの標準割付(将来はユーザー定義でオーバーライド可能にする) */
-const SYMBOL_MAP: Record<string, SymbolDef> = {
-  $and: AND,
-  $logic_and: AND,
-  $or: OR,
-  $logic_or: OR,
-  $xor: XOR,
-  $not: NOT,
-  $logic_not: NOT,
-  $mux: MUX,
-  $dff: DFF,
+export const BUILTIN_SYMBOLS: SymbolDef[] = [AND, OR, XOR, NOT, MUX, DFF];
+
+/** セル種別 → シンボル ID の標準割付 */
+export const BUILTIN_TYPE_MAP: Record<string, string> = {
+  $and: 'and',
+  $logic_and: 'and',
+  $or: 'or',
+  $logic_or: 'or',
+  $xor: 'xor',
+  $not: 'not',
+  $logic_not: 'not',
+  $mux: 'mux',
+  $dff: 'dff',
+};
+
+/** ユーザー定義シンボルライブラリファイルの中身 */
+export interface SymbolLibraryFile {
+  symbols?: SymbolDef[];
+  /** セル種別 → シンボル ID の割付(組み込み分を上書き) */
+  typeMap?: Record<string, string>;
+}
+
+/** シンボル引き当てに必要な情報一式(組み込み + ユーザー定義 + セル個別指定) */
+export interface SymbolContext {
+  symbols: Map<string, SymbolDef>;
+  typeMap: Record<string, string>;
+  /** セルのスタイルキー → シンボル ID。'none' は明示的な箱フォールバック */
+  overrides?: Record<string, string>;
+}
+
+export const createSymbolContext = (
+  userLibrary?: SymbolLibraryFile,
+  overrides?: Record<string, string>,
+): SymbolContext => {
+  const symbols = new Map(BUILTIN_SYMBOLS.map((s) => [s.id, s]));
+  for (const s of userLibrary?.symbols ?? []) symbols.set(s.id, s);
+  return {
+    symbols,
+    typeMap: { ...BUILTIN_TYPE_MAP, ...userLibrary?.typeMap },
+    overrides,
+  };
+};
+
+/** シンボルのピン名集合がポート名集合と過不足なく一致するか */
+export const pinsMatch = (def: SymbolDef, portNames: string[]): boolean => {
+  const pinNames = new Set(def.pins.map((p) => p.name));
+  return portNames.length === pinNames.size && portNames.every((name) => pinNames.has(name));
 };
 
 /**
- * セル種別とポート名集合からシンボルを引き当てる。
- * ポート名がピン定義と過不足なく一致しない場合は null(箱フォールバック)。
+ * セルへのシンボル引き当て。優先順: セル個別指定 → 種別割付。
+ * 'none' 指定、未知 ID、ピン不一致は null(箱フォールバック)。
  */
-export const resolveSymbolDef = (cellType: string, portNames: string[]): SymbolDef | null => {
-  const def = SYMBOL_MAP[cellType];
+export const resolveSymbolFor = (
+  ctx: SymbolContext,
+  cellKey: string,
+  cellType: string,
+  portNames: string[],
+): SymbolDef | null => {
+  const id = ctx.overrides?.[cellKey] ?? ctx.typeMap[cellType];
+  if (!id || id === 'none') return null;
+  const def = ctx.symbols.get(id);
   if (!def) return null;
-  const pinNames = new Set(def.pins.map((p) => p.name));
-  if (portNames.length !== pinNames.size) return null;
-  return portNames.every((name) => pinNames.has(name)) ? def : null;
+  return pinsMatch(def, portNames) ? def : null;
+};
+
+/** シンボルライブラリ JSON をパース・検証する */
+export const parseSymbolLibrary = (content: string): SymbolLibraryFile => {
+  const json = JSON.parse(content) as SymbolLibraryFile;
+  if (!Array.isArray(json.symbols) && typeof json.typeMap !== 'object') {
+    throw new Error('not a symbol library (expected {symbols: [...], typeMap: {...}})');
+  }
+  for (const s of json.symbols ?? []) {
+    if (typeof s.id !== 'string' || !s.id || s.id === 'none') {
+      throw new Error('symbol without valid id');
+    }
+    if (typeof s.width !== 'number' || typeof s.height !== 'number') {
+      throw new Error(`symbol ${s.id}: width/height required`);
+    }
+    if (!Array.isArray(s.shapes) || !Array.isArray(s.pins)) {
+      throw new Error(`symbol ${s.id}: shapes/pins required`);
+    }
+    for (const p of s.pins) {
+      if (typeof p.name !== 'string' || typeof p.x !== 'number' || typeof p.y !== 'number') {
+        throw new Error(`symbol ${s.id}: invalid pin`);
+      }
+    }
+  }
+  return json;
 };
 
 export interface CellSymbol {

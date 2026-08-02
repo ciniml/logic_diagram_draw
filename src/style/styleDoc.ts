@@ -24,6 +24,8 @@ export interface NodeStyle {
   y?: number;
   /** セル本体の塗り色 */
   color?: string;
+  /** シンボル割付の個別指定(シンボル ID。'none' は箱を強制) */
+  symbol?: string;
   hint?: CellHint;
 }
 
