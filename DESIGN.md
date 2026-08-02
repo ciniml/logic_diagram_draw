@@ -1,0 +1,112 @@
+# 設計メモ
+
+PLAN.md の要件に対する実装方針。現状は MVP(ネットリスト読込 → 自動レイアウト → SVG 表示)まで実装済み。
+
+## 全体アーキテクチャ
+
+```
+HDL (SystemVerilog / Veryl)
+   │  外部ツール (Yosys 等) でネットリスト生成      ← 将来: YoWASP でブラウザ内実行
+   ▼
+ネットリストファイル (Yosys JSON など)
+   │  インポータ抽象化レイヤ (src/netlist/importer.ts)
+   ▼
+中立ネットリストモデル (src/netlist/model.ts)      ← アプリ本体はこれだけを参照
+   │  接続抽出 (src/netlist/connectivity.ts)
+   ▼
+自動レイアウト (src/layout/layout.ts, elkjs)       ← 将来: スタイルファイルの座標で固定
+   ▼
+SVG 描画 (src/components/SchematicView.tsx)        ← 将来: 編集操作・エクスポート
+```
+
+設計の核は 2 つの分離:
+
+1. **ネットリスト形式からの分離** — アプリ本体は特定ツール(Yosys)の形式に依存しない
+2. **ネットリストとスタイルの分離** — 図の配置・見た目は別ファイルに保存し、ネットリスト再生成後も維持する(未実装、下記)
+
+## ネットリストインポートの抽象化
+
+Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ将来対応するため、
+インポートは以下の 3 層に分かれる。
+
+- **中立モデル** (`src/netlist/model.ts`): `Netlist / Module / Cell / ModulePort / BitId`。
+  ビット単位の信号 ID で接続を表現(Yosys と同じ粒度だが形式非依存)。定数ビットは
+  `'0' | '1' | 'x' | 'z'` の文字列。
+- **インポータインターフェイス** (`src/netlist/importer.ts`): `NetlistImporter`
+  (`id / displayName / fileExtensions / canImport() / import()`)と `ImporterRegistry`。
+  レジストリが拡張子・内容から自動判別して取り込む。取り込み元は `Netlist.source` に記録。
+- **実装** (`src/netlist/importers/yosysJson.ts`): Yosys `write_json` 形式。
+  新形式は `NetlistImporter` を実装して `src/netlist/registry.ts` に 1 行登録するだけ。
+
+ネットリスト**生成**(HDL → ネットリスト)は現状アプリ外(ユーザーが Yosys を実行)。
+将来ブラウザ内生成(YoWASP 等)を入れる場合も「生成器 → 何らかの形式 → インポータ」
+の経路を通し、生成器は中立モデルを直接作らない(形式が単一の真実であり続けるように)。
+
+## レイアウト
+
+- elkjs の layered アルゴリズム(direction=RIGHT、直交配線、FIXED_SIDE ポート制約)。
+- `connectivity.ts` がビット単位の接続を (ドライバポート, シンクポート) ごとに束ね、
+  バス 1 本 = エッジ 1 本にする。ネット名はツールチップ・表示用に引き当てる。
+- 将来の手動配置: スタイルファイルに座標を持つノードは ELK の interactive モードで固定し、
+  新規セルだけ自動配置する差分レイアウトにする。
+
+## スタイルファイル (`src/style/styleDoc.ts`)
+
+- `{version: 1, modules: {<モジュール名>: {nodes: {<キー>: {x, y}}}}}` の JSON。
+  キーはセルのインスタンス名、モジュール境界ポートは `port:<名前>`。
+- ノードをドラッグすると全ノードの座標がスタイル文書に記録され、レイアウトは
+  ELK の interactive モード(cycleBreaking / layering / crossingMinimization /
+  nodePlacement = INTERACTIVE)で保存座標を尊重する。ネットリストに無いキーは
+  孤児としてファイルに保持し続ける(名前変更後の復旧用)。
+- 「スタイル保存 / スタイル読込」でダウンロード / ファイル選択により入出力。
+- 将来: 配線経路・色・シンボル割付もここへ。階層インスタンスパスキーへの拡張は
+  トップダウン階層表示を入れるときに検討。
+
+## シンボル
+
+- 現状は「箱 + IEC 風ラベル」(`src/symbols/symbols.ts` の割付テーブル)。未知セル・
+  下位モジュールは型名付きの汎用箱にフォールバックするので、任意のネットリストを表示できる。
+- 将来: 形状 + ピン定義を持つシンボルライブラリ(JSON)と KiCad 風エディタ、
+  セル種別 → シンボルのユーザー定義割付。
+
+## Rust 化への備え(調査結果の要約)
+
+フル TS で進め、必要になったらコアのみ Rust/WASM 化できる構成を保つ:
+
+- コア(インポート・接続抽出・レイアウト)は「JSON 化可能なデータ入出力の純関数」に
+  閉じておく(現行構成はこの方針)。後日 wasm-bindgen 実装へ差し替え可能。
+- レイアウトは ELK 相当の Rust 実装(elkrs / elk-rs)が 2026 年時点で未成熟なため、
+  elkjs 依存を `src/layout/` に閉じ込めて将来差し替えられるようにする。
+- PNG エクスポートは resvg(Rust 製)の WASM 版 `@resvg/resvg-wasm` を採用予定。
+  Canvas 経由より出力の再現性が高く、この部分は実質 Rust 化済みになる。
+
+## 実装済み機能
+
+- ネットリスト読込(Yosys JSON)、モジュール選択、自動レイアウト、SVG 表示
+- パン/ズーム、ノードのドラッグ移動(ELK interactive で再レイアウト)
+- スタイルファイルの保存/読込(配置の永続化)
+- 階層ナビゲーション(下位モジュールのセルをダブルクリックで下降、パンくずで復帰)
+- SVG / PNG エクスポート(`src/export/exportImage.tsx`。PNG は canvas ラスタライズ、
+  将来 resvg-wasm へ置換予定)
+
+## 今後のステップ
+
+1. ネットリスト差し替え時の配置維持の検証・改善(孤児エントリの警告表示)
+2. 配線経路・色などスタイル項目の拡充、ドラッグ中のエッジ追従
+3. シンボルライブラリとエディタ
+4. YoWASP による Yosys のブラウザ内実行、Veryl 統合
+5. PNG エクスポートの resvg-wasm 化
+
+## テスト
+
+- ヘッドレス E2E: playwright-core + システム Chrome(`/usr/bin/google-chrome`)で
+  読込・ドラッグ・保存/読込・エクスポート・階層下降を確認済み(スクリプトは
+  セッションのスクラッチパッドにあり、必要ならリポジトリへ移す)。
+
+## 開発コマンド
+
+- `npm run dev` — 開発サーバ
+- `npm run build` — 型チェック + 本番ビルド
+- 動作確認: ツールバーの「サンプル読込」で 4bit カウンタを表示。
+  `samples/` にファイルとしてのサンプル(counter.json / alu_top.json)もあり、
+  「ネットリストを開く」から読み込める
