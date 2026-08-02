@@ -11,7 +11,7 @@ import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs';
 import type { Module } from '../netlist/model';
 import { extractEdges, type Endpoint } from '../netlist/connectivity';
-import { resolveSymbol } from '../symbols/symbols';
+import { resolveSymbol, resolveSymbolDef, type SymbolDef } from '../symbols/symbols';
 
 export interface LaidOutPort {
   name: string;
@@ -30,6 +30,8 @@ export interface LaidOutNode {
   name: string;
   /** セル種別(kind === 'cell' のみ) */
   cellType?: string;
+  /** 割り付けられたシンボル(なければ箱で描画) */
+  symbol?: SymbolDef;
   /** 箱の中央ラベル */
   label: string;
   x: number;
@@ -97,6 +99,29 @@ export const layoutModule = async (
   const portNameById = new Map<string, string>();
 
   for (const cell of module.cells) {
+    const symbolDef = resolveSymbolDef(
+      cell.type,
+      cell.ports.map((p) => p.name),
+    );
+
+    if (symbolDef) {
+      // シンボルあり: サイズ・ピン座標をシンボル定義に固定する
+      const ports: ElkPort[] = symbolDef.pins.map((pin) => {
+        const id = portId(cell.name, pin.name);
+        portNameById.set(id, pin.name);
+        return { id, x: pin.x - 1, y: pin.y - 1, width: 2, height: 2 };
+      });
+      children.push({
+        id: nodeId(cell.name),
+        width: symbolDef.width,
+        height: symbolDef.height,
+        ports,
+        ...(positions?.[styleKeyOfCell(cell.name)] ?? {}),
+        layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
+      });
+      continue;
+    }
+
     const inputs = cell.ports.filter((p) => p.direction !== 'output');
     const outputs = cell.ports.filter((p) => p.direction === 'output');
     const symbol = resolveSymbol(cell.type);
@@ -211,6 +236,11 @@ export const layoutModule = async (
         kind: 'cell' as const,
         name: cell.name,
         cellType: cell.type,
+        symbol:
+          resolveSymbolDef(
+            cell.type,
+            cell.ports.map((p) => p.name),
+          ) ?? undefined,
         label: symbol.label,
       };
     }

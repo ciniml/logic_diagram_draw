@@ -27,6 +27,60 @@ interface NodeHandlers {
 const DEFAULT_EDGE_COLOR = '#2266aa';
 const SELECT_COLOR = '#e6631c';
 
+/** シンボル定義に基づく描画(ゲート形状 + ピン) */
+const SymbolBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string; selected: boolean }) => {
+  const symbol = node.symbol!;
+  const stroke = selected ? SELECT_COLOR : '#333';
+  return (
+    <>
+      {symbol.shapes.map((s, i) => {
+        if (s.kind === 'path') {
+          return (
+            <path
+              key={i}
+              d={s.d}
+              fill={s.fill ?? fill ?? '#fff'}
+              stroke={s.stroke ?? stroke}
+              strokeWidth={selected ? 2.4 : 1.5}
+            />
+          );
+        }
+        if (s.kind === 'circle') {
+          return (
+            <circle
+              key={i}
+              cx={s.cx}
+              cy={s.cy}
+              r={s.r}
+              fill={s.fill ?? fill ?? '#fff'}
+              stroke={stroke}
+              strokeWidth={selected ? 2.4 : 1.5}
+            />
+          );
+        }
+        return (
+          <text
+            key={i}
+            x={s.x}
+            y={s.y}
+            fontSize={s.fontSize ?? 9}
+            textAnchor={s.anchor ?? 'start'}
+            fill="#222"
+          >
+            {s.text}
+          </text>
+        );
+      })}
+      <text x={0} y={-5} fontSize={9} fill="#888">
+        {node.name}
+      </text>
+      {node.ports.map((p) => (
+        <circle key={p.name} cx={p.x} cy={p.y} r={1.6} fill="#333" />
+      ))}
+    </>
+  );
+};
+
 const CellBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string; selected: boolean }) => (
   <>
     <rect
@@ -203,10 +257,12 @@ export const DiagramContents = ({
             onPointerDown={onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined}
             onDoubleClick={onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined}
           >
-            {node.kind === 'cell' ? (
-              <CellBody node={node} fill={fill} selected={selected} />
-            ) : (
+            {node.kind !== 'cell' ? (
               <ModulePortBody node={node} fill={fill} selected={selected} />
+            ) : node.symbol ? (
+              <SymbolBody node={node} fill={fill} selected={selected} />
+            ) : (
+              <CellBody node={node} fill={fill} selected={selected} />
             )}
           </g>
         );

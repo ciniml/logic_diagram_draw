@@ -1,0 +1,62 @@
+{
+  "creator": "Yosys (handwritten sample)",
+  "$comment": "組み込みゲートシンボル(AND/OR/XOR/NOT/MUX/DFF)の表示確認用",
+  "modules": {
+    "gates": {
+      "attributes": { "top": "00000000000000000000000000000001" },
+      "ports": {
+        "clk": { "direction": "input", "bits": [2] },
+        "a": { "direction": "input", "bits": [3] },
+        "b": { "direction": "input", "bits": [4] },
+        "sel": { "direction": "input", "bits": [5] },
+        "q": { "direction": "output", "bits": [6] },
+        "y_xor": { "direction": "output", "bits": [7] },
+        "y_not": { "direction": "output", "bits": [8] }
+      },
+      "cells": {
+        "$and$gates.v:5$1": {
+          "type": "$and",
+          "port_directions": { "A": "input", "B": "input", "Y": "output" },
+          "connections": { "A": [3], "B": [4], "Y": [9] }
+        },
+        "$or$gates.v:6$2": {
+          "type": "$or",
+          "port_directions": { "A": "input", "B": "input", "Y": "output" },
+          "connections": { "A": [3], "B": [4], "Y": [10] }
+        },
+        "$xor$gates.v:7$3": {
+          "type": "$xor",
+          "port_directions": { "A": "input", "B": "input", "Y": "output" },
+          "connections": { "A": [3], "B": [4], "Y": [7] }
+        },
+        "$not$gates.v:8$4": {
+          "type": "$not",
+          "port_directions": { "A": "input", "Y": "output" },
+          "connections": { "A": [3], "Y": [8] }
+        },
+        "$mux$gates.v:9$5": {
+          "type": "$mux",
+          "port_directions": { "A": "input", "B": "input", "S": "input", "Y": "output" },
+          "connections": { "A": [9], "B": [10], "S": [5], "Y": [11] }
+        },
+        "$dff$gates.v:11$6": {
+          "type": "$dff",
+          "port_directions": { "CLK": "input", "D": "input", "Q": "output" },
+          "connections": { "CLK": [2], "D": [11], "Q": [6] }
+        }
+      },
+      "netnames": {
+        "clk": { "bits": [2] },
+        "a": { "bits": [3] },
+        "b": { "bits": [4] },
+        "sel": { "bits": [5] },
+        "q": { "bits": [6] },
+        "y_xor": { "bits": [7] },
+        "y_not": { "bits": [8] },
+        "and_y": { "bits": [9] },
+        "or_y": { "bits": [10] },
+        "mux_y": { "bits": [11] }
+      }
+    }
+  }
+}
