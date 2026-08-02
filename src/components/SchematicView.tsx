@@ -110,6 +110,60 @@ const CellBody = ({
   </>
 );
 
+/** シンボル形状のみの描画(セル本体とシンボルエディタのプレビューで共用) */
+export const SymbolShapes = ({
+  symbol,
+  fill,
+  stroke,
+  strokeWidth,
+}: {
+  symbol: NonNullable<LaidOutNode['symbol']>;
+  fill?: string;
+  stroke: string;
+  strokeWidth: number;
+}) => (
+  <>
+    {symbol.shapes.map((s, i) => {
+      if (s.kind === 'path') {
+        return (
+          <path
+            key={i}
+            d={s.d}
+            fill={s.fill ?? fill ?? '#fff'}
+            stroke={s.stroke ?? stroke}
+            strokeWidth={strokeWidth}
+          />
+        );
+      }
+      if (s.kind === 'circle') {
+        return (
+          <circle
+            key={i}
+            cx={s.cx}
+            cy={s.cy}
+            r={s.r}
+            fill={s.fill ?? fill ?? '#fff'}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+          />
+        );
+      }
+      return (
+        <text
+          key={i}
+          x={s.x}
+          y={s.y}
+          fontSize={s.fontSize ?? 9}
+          textAnchor={s.anchor ?? 'start'}
+          fill="#222"
+        >
+          {s.text}
+        </text>
+      );
+    })}
+  </>
+);
+
 /** シンボル定義に基づく描画(ゲート形状 + ピン) */
 const SymbolBody = ({
   node,
@@ -126,44 +180,7 @@ const SymbolBody = ({
   const stroke = selected ? SELECT_COLOR : '#333';
   return (
     <>
-      {symbol.shapes.map((s, i) => {
-        if (s.kind === 'path') {
-          return (
-            <path
-              key={i}
-              d={s.d}
-              fill={s.fill ?? fill ?? '#fff'}
-              stroke={s.stroke ?? stroke}
-              strokeWidth={selected ? 2.4 : 1.5}
-            />
-          );
-        }
-        if (s.kind === 'circle') {
-          return (
-            <circle
-              key={i}
-              cx={s.cx}
-              cy={s.cy}
-              r={s.r}
-              fill={s.fill ?? fill ?? '#fff'}
-              stroke={stroke}
-              strokeWidth={selected ? 2.4 : 1.5}
-            />
-          );
-        }
-        return (
-          <text
-            key={i}
-            x={s.x}
-            y={s.y}
-            fontSize={s.fontSize ?? 9}
-            textAnchor={s.anchor ?? 'start'}
-            fill="#222"
-          >
-            {s.text}
-          </text>
-        );
-      })}
+      <SymbolShapes symbol={symbol} fill={fill} stroke={stroke} strokeWidth={selected ? 2.4 : 1.5} />
       <text x={0} y={-5} fontSize={9} fill="#888">
         {label ?? node.name}
       </text>

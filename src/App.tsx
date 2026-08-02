@@ -22,9 +22,11 @@ import {
   createSymbolContext,
   parseSymbolLibrary,
   pinsMatch,
+  type SymbolDef,
   type SymbolLibraryFile,
 } from './symbols/symbols';
 import { diagramToPngBlob, diagramToSvgString, downloadBlob } from './export/exportImage';
+import { SymbolEditor } from './components/SymbolEditor';
 
 const registry = createDefaultRegistry();
 const generators = createDefaultGenerators();
@@ -52,6 +54,7 @@ export default function App() {
   const [orphans, setOrphans] = useState<string[]>([]);
   const [selection, setSelection] = useState<Selection>(null);
   const [symbolLibrary, setSymbolLibrary] = useState<SymbolLibraryFile | undefined>(undefined);
+  const [symbolEditorOpen, setSymbolEditorOpen] = useState(false);
   const [notice, setNotice] = useState<string>('');
   const [error, setError] = useState<string>('');
 
@@ -261,6 +264,22 @@ export default function App() {
     }
   }, []);
 
+  /** エディタで作ったシンボルをセッションライブラリへ登録(同 ID は置換) */
+  const applySymbol = useCallback((def: SymbolDef) => {
+    setSymbolLibrary((prev) => ({
+      ...prev,
+      symbols: [...(prev?.symbols ?? []).filter((s) => s.id !== def.id), def],
+    }));
+  }, []);
+
+  const exportSymbols = useCallback(() => {
+    if (!symbolLibrary) return;
+    downloadBlob(
+      new Blob([JSON.stringify(symbolLibrary, null, 2) + '\n'], { type: 'application/json' }),
+      'symbols.json',
+    );
+  }, [symbolLibrary]);
+
   /** 選択中セルの情報(シンボル割付 UI 用) */
   const selectedCell = useMemo(() => {
     if (selection?.kind !== 'node') return null;
@@ -343,6 +362,7 @@ export default function App() {
             <button onClick={saveStyle}>スタイル保存</button>
             <button onClick={loadStyle}>スタイル読込</button>
             <button onClick={loadSymbols}>シンボル読込</button>
+            <button onClick={() => setSymbolEditorOpen(true)}>シンボル編集</button>
             <span className="separator" />
             <button onClick={exportSvg} disabled={!diagram}>
               SVG
@@ -447,6 +467,15 @@ export default function App() {
           </aside>
         )}
       </main>
+      {symbolEditorOpen && (
+        <SymbolEditor
+          symbols={symbolCtx.symbols}
+          onApply={applySymbol}
+          onExport={exportSymbols}
+          canExport={!!symbolLibrary?.symbols?.length}
+          onClose={() => setSymbolEditorOpen(false)}
+        />
+      )}
     </div>
   );
 }

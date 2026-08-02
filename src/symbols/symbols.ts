@@ -182,28 +182,31 @@ export const resolveSymbolFor = (
   return pinsMatch(def, portNames) ? def : null;
 };
 
+/** シンボル定義 1 件を検証する(不正なら例外) */
+export const validateSymbolDef = (s: SymbolDef): void => {
+  if (typeof s.id !== 'string' || !s.id || s.id === 'none') {
+    throw new Error('symbol without valid id');
+  }
+  if (typeof s.width !== 'number' || typeof s.height !== 'number') {
+    throw new Error(`symbol ${s.id}: width/height required`);
+  }
+  if (!Array.isArray(s.shapes) || !Array.isArray(s.pins)) {
+    throw new Error(`symbol ${s.id}: shapes/pins required`);
+  }
+  for (const p of s.pins) {
+    if (typeof p.name !== 'string' || typeof p.x !== 'number' || typeof p.y !== 'number') {
+      throw new Error(`symbol ${s.id}: invalid pin`);
+    }
+  }
+};
+
 /** シンボルライブラリ JSON をパース・検証する */
 export const parseSymbolLibrary = (content: string): SymbolLibraryFile => {
   const json = JSON.parse(content) as SymbolLibraryFile;
   if (!Array.isArray(json.symbols) && typeof json.typeMap !== 'object') {
     throw new Error('not a symbol library (expected {symbols: [...], typeMap: {...}})');
   }
-  for (const s of json.symbols ?? []) {
-    if (typeof s.id !== 'string' || !s.id || s.id === 'none') {
-      throw new Error('symbol without valid id');
-    }
-    if (typeof s.width !== 'number' || typeof s.height !== 'number') {
-      throw new Error(`symbol ${s.id}: width/height required`);
-    }
-    if (!Array.isArray(s.shapes) || !Array.isArray(s.pins)) {
-      throw new Error(`symbol ${s.id}: shapes/pins required`);
-    }
-    for (const p of s.pins) {
-      if (typeof p.name !== 'string' || typeof p.x !== 'number' || typeof p.y !== 'number') {
-        throw new Error(`symbol ${s.id}: invalid pin`);
-      }
-    }
-  }
+  for (const s of json.symbols ?? []) validateSymbolDef(s);
   return json;
 };
 
