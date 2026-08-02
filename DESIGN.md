@@ -38,9 +38,20 @@ Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ�
 - **実装** (`src/netlist/importers/yosysJson.ts`): Yosys `write_json` 形式。
   新形式は `NetlistImporter` を実装して `src/netlist/registry.ts` に 1 行登録するだけ。
 
-ネットリスト**生成**(HDL → ネットリスト)は現状アプリ外(ユーザーが Yosys を実行)。
-将来ブラウザ内生成(YoWASP 等)を入れる場合も「生成器 → 何らかの形式 → インポータ」
-の経路を通し、生成器は中立モデルを直接作らない(形式が単一の真実であり続けるように)。
+ネットリスト**生成**(HDL → ネットリスト)も同様に抽象化されている
+(`src/netlist/generator.ts` の `NetlistGenerator` / `GeneratorRegistry`)。
+生成器は中立モデルを直接作らず、必ず「ネットリスト形式のファイル内容」を返して
+既存のインポータ経路を通す(形式が単一の真実であり続けるように)。
+
+- **Yosys WASM 生成器** (`src/netlist/generators/yosysWasm.ts`): YoWASP
+  (`@yowasp/yosys`、WASM 約 43MB)をブラウザ内で実行する。「HDL を開く」で
+  .v/.sv を選ぶと `read_verilog -sv → hierarchy -auto-top → proc → opt_clean →
+  write_json` を実行し、生成された Yosys JSON をインポートする。本体は動的
+  import で遅延ロード。Vite では `optimizeDeps.exclude` が必要(vite.config.ts)。
+  動作確認用サンプル: `samples/counter.sv`。
+- 外部で生成した JSON を「ネットリストを開く」から読む経路も従来どおり。
+- Veryl は公式トランスパイラで SystemVerilog へ変換してから読み込む想定
+  (将来: Veryl 用ジェネレータの追加)。
 
 ## レイアウト
 
@@ -118,7 +129,7 @@ Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ�
 
 1. 配線経路の手動編集(ウェイポイント)などスタイル項目の拡充
 2. KiCad 風シンボルエディタ、シンボルライブラリの永続化
-3. YoWASP による Yosys のブラウザ内実行、Veryl 統合
+3. Veryl 統合(Veryl → SV 変換のブラウザ内実行 or CLI 連携)
 4. PNG エクスポートの resvg-wasm 化
 
 ## テスト

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import './App.css';
-import { createDefaultRegistry } from './netlist/registry';
+import { createDefaultGenerators, createDefaultRegistry } from './netlist/registry';
 import type { Netlist } from './netlist/model';
 import { layoutModule, type LaidOutDiagram, type LaidOutNode } from './layout/layout';
 import { SchematicView, type DiagramStyles, type Selection } from './components/SchematicView';
@@ -27,6 +27,7 @@ import {
 import { diagramToPngBlob, diagramToSvgString, downloadBlob } from './export/exportImage';
 
 const registry = createDefaultRegistry();
+const generators = createDefaultGenerators();
 
 /** 隠し file input を開いてテキストを読む */
 const pickTextFile = (accept: string): Promise<{ content: string; fileName: string } | null> =>
@@ -75,6 +76,26 @@ export default function App() {
   const openNetlist = useCallback(async () => {
     const picked = await pickTextFile('.json');
     if (picked) await loadNetlist(picked.content, picked.fileName);
+  }, [loadNetlist]);
+
+  /** HDL を開き、ジェネレータ(Yosys WASM 等)でネットリストを生成して読み込む */
+  const openHdl = useCallback(async () => {
+    const accept = generators.acceptExtensions().map((ext) => `.${ext}`).join(',');
+    const picked = await pickTextFile(accept);
+    if (!picked) return;
+    setError('');
+    setNotice('ネットリストを生成中…(初回は WASM の読込に時間がかかります)');
+    try {
+      const result = await generators.generate({
+        fileName: picked.fileName,
+        content: picked.content,
+      });
+      await loadNetlist(result.content, result.fileName);
+      setNotice(`${picked.fileName} からネットリストを生成しました`);
+    } catch (e) {
+      setNotice('');
+      setError((e as Error).message.slice(0, 300));
+    }
   }, [loadNetlist]);
 
   // ?sample 付き URL でサンプルを自動読込(動作確認・デモ用)
@@ -264,6 +285,7 @@ export default function App() {
       <header className="toolbar">
         <strong>logic_diagram_draw</strong>
         <button onClick={openNetlist}>ネットリストを開く</button>
+        <button onClick={openHdl}>HDL を開く</button>
         <button onClick={() => loadNetlist(sampleCounterJson, 'counter.json')}>サンプル読込</button>
         {moduleNames.length > 0 && (
           <select value={moduleName} onChange={(e) => setModulePath([e.target.value])}>

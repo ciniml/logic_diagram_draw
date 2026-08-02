@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@yowasp/yosys": "^0.65.176-dev.1145",
     "elkjs": "^0.12.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
