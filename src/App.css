@@ -49,6 +49,17 @@ body,
   text-decoration: none;
 }
 
+.notice {
+  color: #1e7e34;
+  font-size: 13px;
+}
+
+.warning {
+  color: #b06000;
+  font-size: 13px;
+  cursor: help;
+}
+
 .error {
   color: #c0392b;
   font-size: 13px;

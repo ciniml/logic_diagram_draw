@@ -1,0 +1,51 @@
+{
+  "creator": "Yosys (handwritten sample)",
+  "$comment": "counter.json の再生成をシミュレート: ソース行がずれて自動生成セル名が変わり、ビット番号も振り直されている。ネット名は同じ。スタイルの復旧確認用。",
+  "modules": {
+    "counter": {
+      "attributes": { "top": "00000000000000000000000000000001" },
+      "ports": {
+        "clk": { "direction": "input", "bits": [12] },
+        "en": { "direction": "input", "bits": [13] },
+        "count": { "direction": "output", "bits": [14, 15, 16, 17] }
+      },
+      "cells": {
+        "$dff$counter.v:12$1": {
+          "type": "$dff",
+          "port_directions": { "CLK": "input", "D": "input", "Q": "output" },
+          "connections": {
+            "CLK": [12],
+            "D": [22, 23, 24, 25],
+            "Q": [14, 15, 16, 17]
+          }
+        },
+        "$add$counter.v:14$2": {
+          "type": "$add",
+          "port_directions": { "A": "input", "B": "input", "Y": "output" },
+          "connections": {
+            "A": [14, 15, 16, 17],
+            "B": ["1", "0", "0", "0"],
+            "Y": [18, 19, 20, 21]
+          }
+        },
+        "$mux$counter.v:14$3": {
+          "type": "$mux",
+          "port_directions": { "A": "input", "B": "input", "S": "input", "Y": "output" },
+          "connections": {
+            "A": [14, 15, 16, 17],
+            "B": [18, 19, 20, 21],
+            "S": [13],
+            "Y": [22, 23, 24, 25]
+          }
+        }
+      },
+      "netnames": {
+        "clk": { "bits": [12] },
+        "en": { "bits": [13] },
+        "count": { "bits": [14, 15, 16, 17] },
+        "next_count": { "bits": [18, 19, 20, 21] },
+        "count_d": { "bits": [22, 23, 24, 25] }
+      }
+    }
+  }
+}

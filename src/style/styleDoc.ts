@@ -7,9 +7,21 @@
  * 孤児としてそのまま保持する(名前変更後の復旧を容易にするため)。
  */
 
+/**
+ * ネットリスト再生成でセル名が変わったときの突き合わせ用ヒント。
+ * Yosys の自動生成セル名(例: $add$counter.v:10$1)はソースの行番号が
+ * 変わるだけで別名になるため、種別 + 接続ネット名で同一セルを推定する。
+ */
+export interface CellHint {
+  type: string;
+  /** 接続先ネット名(昇順・重複なし) */
+  nets: string[];
+}
+
 export interface NodeStyle {
   x: number;
   y: number;
+  hint?: CellHint;
 }
 
 export interface ModuleStyle {
@@ -43,6 +55,25 @@ export const withModuleNodes = (
     },
   },
 });
+
+/** 復旧された改名(from → to)をスタイル文書のキーへ反映した新しい文書を返す */
+export const renameModuleNodes = (
+  doc: StyleDoc,
+  moduleName: string,
+  renames: { from: string; to: string }[],
+): StyleDoc => {
+  const nodes = { ...doc.modules[moduleName]?.nodes };
+  for (const { from, to } of renames) {
+    if (from in nodes) {
+      nodes[to] = nodes[from];
+      delete nodes[from];
+    }
+  }
+  return {
+    ...doc,
+    modules: { ...doc.modules, [moduleName]: { ...doc.modules[moduleName], nodes } },
+  };
+};
 
 export const parseStyleDoc = (content: string): StyleDoc => {
   const json = JSON.parse(content) as Partial<StyleDoc>;

@@ -9,10 +9,12 @@ import {
   emptyStyleDoc,
   getModuleNodes,
   parseStyleDoc,
+  renameModuleNodes,
   serializeStyleDoc,
   withModuleNodes,
   type StyleDoc,
 } from './style/styleDoc';
+import { computeCellHints, reconcileStyle } from './style/reconcile';
 import { diagramToPngBlob, diagramToSvgString, downloadBlob } from './export/exportImage';
 
 const registry = createDefaultRegistry();
@@ -37,6 +39,8 @@ export default function App() {
   const [modulePath, setModulePath] = useState<string[]>([]);
   const [diagram, setDiagram] = useState<LaidOutDiagram | null>(null);
   const [styleDoc, setStyleDoc] = useState<StyleDoc>(emptyStyleDoc());
+  const [orphans, setOrphans] = useState<string[]>([]);
+  const [notice, setNotice] = useState<string>('');
   const [error, setError] = useState<string>('');
 
   const moduleName = modulePath[modulePath.length - 1] ?? '';
@@ -50,6 +54,7 @@ export default function App() {
       const top = nl.topModule ?? Object.keys(nl.modules)[0];
       setModulePath(top ? [top] : []);
       setError('');
+      setNotice('');
     } catch (e) {
       setError((e as Error).message);
     }
@@ -71,10 +76,22 @@ export default function App() {
     const module = netlist?.modules[moduleName];
     if (!module) {
       setDiagram(null);
+      setOrphans([]);
       return;
     }
+    const { positions, recovered, orphans } = reconcileStyle(
+      module,
+      getModuleNodes(styleDoc, moduleName) ?? {},
+    );
+    if (recovered.length > 0) {
+      // 改名セルを復旧できたら文書側のキーも新名へ移行(再レンダで再レイアウトされる)
+      setStyleDoc((prev) => renameModuleNodes(prev, moduleName, recovered));
+      setNotice(`改名セルの配置を ${recovered.length} 件復旧しました`);
+      return;
+    }
+    setOrphans(orphans);
     let cancelled = false;
-    layoutModule(module, getModuleNodes(styleDoc, moduleName))
+    layoutModule(module, positions)
       .then((d) => {
         if (!cancelled) setDiagram(d);
       })
@@ -89,12 +106,17 @@ export default function App() {
   /** ドラッグ確定: 現在の全ノード座標 + 移動先をスタイル文書へ記録 */
   const onNodeMoved = useCallback(
     (key: string, x: number, y: number) => {
-      if (!diagram) return;
-      const nodes = Object.fromEntries(diagram.nodes.map((n) => [n.key, { x: n.x, y: n.y }]));
-      nodes[key] = { x, y };
+      const module = netlist?.modules[moduleName];
+      if (!diagram || !module) return;
+      // 全ノードの座標に加え、改名復旧用のヒント(種別 + 接続ネット名)も記録する
+      const hints = computeCellHints(module);
+      const nodes = Object.fromEntries(
+        diagram.nodes.map((n) => [n.key, { x: n.x, y: n.y, hint: hints.get(n.key) }]),
+      );
+      nodes[key] = { ...nodes[key], x, y };
       setStyleDoc((prev) => withModuleNodes(prev, moduleName, nodes));
     },
-    [diagram, moduleName],
+    [diagram, netlist, moduleName],
   );
 
   /** セルのダブルクリックで下位モジュールへ潜る */
@@ -170,6 +192,15 @@ export default function App() {
               PNG
             </button>
           </>
+        )}
+        {notice && <span className="notice">{notice}</span>}
+        {orphans.length > 0 && (
+          <span
+            className="warning"
+            title={`ネットリスト側に対応が見つからないスタイル: ${orphans.join(', ')}`}
+          >
+            孤児スタイル {orphans.length} 件
+          </span>
         )}
         {error && <span className="error">{error}</span>}
       </header>
