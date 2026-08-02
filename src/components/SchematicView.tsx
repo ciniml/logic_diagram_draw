@@ -3,8 +3,8 @@
  * DiagramContents は描画のみの純粋コンポーネントで、SVG エクスポートにも使う。
  */
 
-import { useCallback, useRef, useState } from 'react';
-import type { LaidOutDiagram, LaidOutNode } from '../layout/layout';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { EdgeNodeRef, LaidOutDiagram, LaidOutNode, Point } from '../layout/layout';
 
 interface NodeHandlers {
   onNodePointerDown?: (node: LaidOutNode, e: React.PointerEvent<SVGGElement>) => void;
@@ -92,10 +92,50 @@ export const DiagramContents = ({
   diagram: LaidOutDiagram;
   /** ドラッグ中ノードの一時座標(key → 座標) */
   dragPos?: { key: string; x: number; y: number } | null;
-} & NodeHandlers) => (
+} & NodeHandlers) => {
+  const nodeByKey = useMemo(
+    () => new Map(diagram.nodes.map((n) => [n.key, n])),
+    [diagram.nodes],
+  );
+
+  /** エッジ端点の絶対座標(ドラッグ中ノードは一時座標で計算) */
+  const endpointAbs = (ref: EdgeNodeRef): Point | null => {
+    const node = nodeByKey.get(ref.nodeKey);
+    if (!node) return null;
+    const pos = dragPos?.key === node.key ? dragPos : node;
+    if (node.kind === 'cell') {
+      const port = node.ports.find((p) => p.name === ref.port);
+      return port ? { x: pos.x + port.x, y: pos.y + port.y } : null;
+    }
+    // 境界ポートのピンは矢羽の先端(入力: 右端 / 出力: 左端)
+    return node.kind === 'modulePortIn'
+      ? { x: pos.x + node.width, y: pos.y + node.height / 2 }
+      : { x: pos.x, y: pos.y + node.height / 2 };
+  };
+
+  return (
   <>
-    {diagram.edges.map((edge) =>
-      edge.sections.map((points, i) => (
+    {diagram.edges.map((edge) => {
+      // ドラッグ中ノードに接続するエッジは、確定までポート間の直線で追従させる
+      if (dragPos && (edge.from.nodeKey === dragPos.key || edge.to.nodeKey === dragPos.key)) {
+        const a = endpointAbs(edge.from);
+        const b = endpointAbs(edge.to);
+        if (!a || !b) return null;
+        return (
+          <line
+            key={edge.id}
+            x1={a.x}
+            y1={a.y}
+            x2={b.x}
+            y2={b.y}
+            stroke="#2266aa"
+            strokeWidth={edge.bitWidth > 1 ? 2.5 : 1.2}
+            strokeDasharray="5 3"
+            opacity={0.7}
+          />
+        );
+      }
+      return edge.sections.map((points, i) => (
         <g key={`${edge.id}:${i}`}>
           <polyline
             points={points.map((p) => `${p.x},${p.y}`).join(' ')}
@@ -111,8 +151,8 @@ export const DiagramContents = ({
             </text>
           )}
         </g>
-      )),
-    )}
+      ));
+    })}
     {diagram.nodes.map((node) => {
       const pos = dragPos?.key === node.key ? dragPos : node;
       return (
@@ -128,7 +168,8 @@ export const DiagramContents = ({
       );
     })}
   </>
-);
+  );
+};
 
 export const SchematicView = ({
   diagram,

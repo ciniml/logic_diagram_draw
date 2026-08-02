@@ -44,6 +44,12 @@ export interface Point {
   y: number;
 }
 
+/** エッジ端点のノード参照(ドラッグ追従に使う)。port は境界ポートノードでは null */
+export interface EdgeNodeRef {
+  nodeKey: string;
+  port: string | null;
+}
+
 export interface LaidOutEdge {
   id: string;
   /** 折れ線(セクションごと) */
@@ -51,6 +57,8 @@ export interface LaidOutEdge {
   /** バス幅 */
   bitWidth: number;
   netName?: string;
+  from: EdgeNodeRef;
+  to: EdgeNodeRef;
 }
 
 export interface LaidOutDiagram {
@@ -218,19 +226,27 @@ export const layoutModule = async (
     };
   });
 
-  const bitWidthByEdge = new Map(edges.map((e) => [e.id, e.bits.length]));
-  const netNameByEdge = new Map(edges.map((e) => [e.id, e.netName]));
+  const edgeById = new Map(edges.map((e) => [e.id, e]));
+  const epToNodeRef = (ep: Endpoint): EdgeNodeRef =>
+    ep.cell !== undefined
+      ? { nodeKey: styleKeyOfCell(ep.cell), port: ep.port }
+      : { nodeKey: styleKeyOfModulePort(ep.port), port: null };
 
-  const laidOutEdges: LaidOutEdge[] = (result.edges ?? []).map((e) => ({
-    id: e.id,
-    sections: (e.sections ?? []).map((s) => [
-      s.startPoint,
-      ...(s.bendPoints ?? []),
-      s.endPoint,
-    ]),
-    bitWidth: bitWidthByEdge.get(e.id) ?? 1,
-    netName: netNameByEdge.get(e.id),
-  }));
+  const laidOutEdges: LaidOutEdge[] = (result.edges ?? []).map((e) => {
+    const src = edgeById.get(e.id)!;
+    return {
+      id: e.id,
+      sections: (e.sections ?? []).map((s) => [
+        s.startPoint,
+        ...(s.bendPoints ?? []),
+        s.endPoint,
+      ]),
+      bitWidth: src.bits.length,
+      netName: src.netName,
+      from: epToNodeRef(src.from),
+      to: epToNodeRef(src.to),
+    };
+  });
 
   return {
     width: result.width ?? 0,
