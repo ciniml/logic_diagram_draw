@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import './App.css';
 import { createDefaultGenerators, createDefaultRegistry } from './netlist/registry';
 import type { Netlist } from './netlist/model';
-import { layoutModule, type LaidOutDiagram, type LaidOutNode } from './layout/layout';
+import { layoutModule, type LaidOutDiagram, type LaidOutNode, type Point } from './layout/layout';
 import { SchematicView, type DiagramStyles, type Selection } from './components/SchematicView';
 import { sampleCounterJson } from './samples/counter';
 import {
@@ -147,14 +147,18 @@ export default function App() {
   const diagramStyles = useMemo<DiagramStyles>(() => {
     const nodes = getModuleNodes(styleDoc, moduleName) ?? {};
     const nodeColors: Record<string, string> = {};
+    const nodeLabels: Record<string, string> = {};
     for (const [key, style] of Object.entries(nodes)) {
       if (style.color) nodeColors[key] = style.color;
+      if (style.label) nodeLabels[key] = style.label;
     }
     const netColors: Record<string, string> = {};
+    const netRoutes: Record<string, Record<string, Point[]>> = {};
     for (const [key, style] of Object.entries(getModuleNets(styleDoc, moduleName) ?? {})) {
       if (style.color) netColors[key] = style.color;
+      if (style.routes && Object.keys(style.routes).length > 0) netRoutes[key] = style.routes;
     }
-    return { nodeColors, netColors };
+    return { nodeColors, netColors, nodeLabels, netRoutes };
   }, [styleDoc, moduleName]);
 
   const selectionColor =
@@ -175,6 +179,43 @@ export default function App() {
     },
     [selection, moduleName],
   );
+
+  const selectionLabel =
+    selection?.kind === 'node' ? (diagramStyles.nodeLabels?.[selection.key] ?? '') : '';
+
+  const setSelectionLabel = useCallback(
+    (label: string) => {
+      if (selection?.kind !== 'node') return;
+      setStyleDoc((prev) =>
+        withNodeStyle(prev, moduleName, selection.key, { label: label || undefined }),
+      );
+    },
+    [selection, moduleName],
+  );
+
+  /** ウェイポイント編集の確定(空配列は経路削除) */
+  const onRouteChanged = useCallback(
+    (netKey: string, routeKey: string, points: Point[]) => {
+      setStyleDoc((prev) => {
+        const routes = { ...getModuleNets(prev, moduleName)?.[netKey]?.routes };
+        if (points.length > 0) routes[routeKey] = points;
+        else delete routes[routeKey];
+        return withNetStyle(prev, moduleName, netKey, {
+          routes: Object.keys(routes).length > 0 ? routes : undefined,
+        });
+      });
+    },
+    [moduleName],
+  );
+
+  const selectionHasRoutes =
+    selection?.kind === 'net' &&
+    Object.keys(diagramStyles.netRoutes?.[selection.key] ?? {}).length > 0;
+
+  const clearSelectionRoutes = useCallback(() => {
+    if (selection?.kind !== 'net') return;
+    setStyleDoc((prev) => withNetStyle(prev, moduleName, selection.key, { routes: undefined }));
+  }, [selection, moduleName]);
 
   /** ドラッグ確定: 現在の全ノード座標 + 移動先をスタイル文書へ記録 */
   const onNodeMoved = useCallback(
@@ -347,6 +388,7 @@ export default function App() {
             onSelect={setSelection}
             onNodeMoved={onNodeMoved}
             onCellDoubleClick={onCellDoubleClick}
+            onRouteChanged={onRouteChanged}
           />
         ) : (
           <div className="placeholder">
@@ -358,6 +400,17 @@ export default function App() {
             <div className="prop-title">
               {selection.kind === 'node' ? 'ノード' : 'ネット'}: <code>{selection.key}</code>
             </div>
+            {selection.kind === 'node' && (
+              <label className="prop-row">
+                表示名
+                <input
+                  type="text"
+                  value={selectionLabel}
+                  placeholder="(インスタンス名)"
+                  onChange={(e) => setSelectionLabel(e.target.value)}
+                />
+              </label>
+            )}
             <label className="prop-row">
               色
               <input
@@ -369,6 +422,11 @@ export default function App() {
             <button onClick={() => setSelectionColor(undefined)} disabled={!selectionColor}>
               色をクリア
             </button>
+            {selection.kind === 'net' && (
+              <button onClick={clearSelectionRoutes} disabled={!selectionHasRoutes}>
+                経路をリセット
+              </button>
+            )}
             {selectedCell && (
               <label className="prop-row">
                 シンボル

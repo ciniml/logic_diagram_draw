@@ -26,12 +26,19 @@ export interface NodeStyle {
   color?: string;
   /** シンボル割付の個別指定(シンボル ID。'none' は箱を強制) */
   symbol?: string;
+  /** 表示名(インスタンス名の代わりに表示する) */
+  label?: string;
   hint?: CellHint;
 }
 
 /** ネット(配線)のスタイル。キーはネット名(無名ネットはエッジ ID) */
 export interface NetStyle {
   color?: string;
+  /**
+   * 手動配線経路。キーはエッジ識別子(端点ノードキー + ポート名の組)、
+   * 値は始点→終点の間に挟むウェイポイント列。
+   */
+  routes?: Record<string, { x: number; y: number }[]>;
 }
 
 export interface ModuleStyle {

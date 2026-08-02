@@ -99,6 +99,12 @@ body,
   gap: 8px;
 }
 
+.prop-row input[type='text'] {
+  width: 120px;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
 .prop-panel button {
   padding: 3px 8px;
   border: 1px solid #aaa;

@@ -1,5 +1,6 @@
 /**
- * レイアウト済みダイアグラムの SVG 描画 + パン/ズーム + ノードのドラッグ移動 + 選択。
+ * レイアウト済みダイアグラムの SVG 描画 + パン/ズーム + 編集操作
+ * (ノードのドラッグ移動・選択・配線ウェイポイント編集)。
  * DiagramContents は描画のみの純粋コンポーネントで、SVG エクスポートにも使う。
  */
 
@@ -11,24 +12,116 @@ export type Selection = { kind: 'node'; key: string } | { kind: 'net'; key: stri
 /** エッジのスタイルキー(名前付きネットはネット名、無名はエッジ ID) */
 export const edgeStyleKey = (edge: LaidOutEdge): string => edge.netName ?? edge.id;
 
+/** ネット内でエッジ 1 本を識別するキー(手動経路の保存に使う) */
+export const edgeRouteKey = (edge: LaidOutEdge): string =>
+  `${edge.from.nodeKey}.${edge.from.port ?? ''}->${edge.to.nodeKey}.${edge.to.port ?? ''}`;
+
 export interface DiagramStyles {
   /** ノードキー → 塗り色 */
   nodeColors?: Record<string, string>;
   /** ネットキー → 配線色 */
   netColors?: Record<string, string>;
+  /** ノードキー → 表示名(インスタンス名の代わり) */
+  nodeLabels?: Record<string, string>;
+  /** ネットキー → (エッジ経路キー → ウェイポイント列) */
+  netRoutes?: Record<string, Record<string, Point[]>>;
 }
 
-interface NodeHandlers {
+/** ウェイポイントドラッグ中の一時状態 */
+export interface WaypointDrag {
+  netKey: string;
+  routeKey: string;
+  points: Point[];
+  index: number;
+}
+
+interface Handlers {
   onNodePointerDown?: (node: LaidOutNode, e: React.PointerEvent<SVGGElement>) => void;
   onNodeDoubleClick?: (node: LaidOutNode) => void;
   onEdgeClick?: (edge: LaidOutEdge) => void;
+  /** 選択中エッジ上での押下(ウェイポイント新規作成) */
+  onEdgePointerDown?: (
+    edge: LaidOutEdge,
+    displayedPts: Point[],
+    custom: Point[],
+    e: React.PointerEvent<SVGElement>,
+  ) => void;
+  onWaypointPointerDown?: (
+    edge: LaidOutEdge,
+    index: number,
+    custom: Point[],
+    e: React.PointerEvent<SVGElement>,
+  ) => void;
+  onWaypointDoubleClick?: (edge: LaidOutEdge, index: number, custom: Point[]) => void;
 }
 
 const DEFAULT_EDGE_COLOR = '#2266aa';
 const SELECT_COLOR = '#e6631c';
 
+const CellBody = ({
+  node,
+  fill,
+  label,
+  selected,
+}: {
+  node: LaidOutNode;
+  fill?: string;
+  label?: string;
+  selected: boolean;
+}) => (
+  <>
+    <rect
+      width={node.width}
+      height={node.height}
+      fill={fill ?? '#fff'}
+      stroke={selected ? SELECT_COLOR : '#333'}
+      strokeWidth={selected ? 2.5 : 1.5}
+      rx={2}
+    />
+    <text
+      x={node.width / 2}
+      y={node.height / 2}
+      textAnchor="middle"
+      dominantBaseline="central"
+      fontSize={13}
+      fontWeight={600}
+      fill="#222"
+    >
+      {node.label}
+    </text>
+    <text x={0} y={-5} fontSize={9} fill="#888">
+      {label ?? node.name}
+    </text>
+    {node.ports.map((p) => (
+      <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
+        <circle r={2} fill="#333" />
+        <text
+          x={p.side === 'west' ? 4 : -4}
+          y={0}
+          textAnchor={p.side === 'west' ? 'start' : 'end'}
+          dominantBaseline="central"
+          fontSize={8}
+          fill="#555"
+        >
+          {p.name}
+        </text>
+      </g>
+    ))}
+  </>
+);
+
 /** シンボル定義に基づく描画(ゲート形状 + ピン) */
-const SymbolBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string; selected: boolean }) => {
+const SymbolBody = ({
+  node,
+  fill,
+  label,
+  selected,
+}: {
+  node: LaidOutNode;
+  fill?: string;
+  label?: string;
+  selected: boolean;
+}) => {
   const symbol = node.symbol!;
   const stroke = selected ? SELECT_COLOR : '#333';
   return (
@@ -72,7 +165,7 @@ const SymbolBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string
         );
       })}
       <text x={0} y={-5} fontSize={9} fill="#888">
-        {node.name}
+        {label ?? node.name}
       </text>
       {node.ports.map((p) => (
         <circle key={p.name} cx={p.x} cy={p.y} r={1.6} fill="#333" />
@@ -81,49 +174,17 @@ const SymbolBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string
   );
 };
 
-const CellBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string; selected: boolean }) => (
-  <>
-    <rect
-      width={node.width}
-      height={node.height}
-      fill={fill ?? '#fff'}
-      stroke={selected ? SELECT_COLOR : '#333'}
-      strokeWidth={selected ? 2.5 : 1.5}
-      rx={2}
-    />
-    <text
-      x={node.width / 2}
-      y={node.height / 2}
-      textAnchor="middle"
-      dominantBaseline="central"
-      fontSize={13}
-      fontWeight={600}
-      fill="#222"
-    >
-      {node.label}
-    </text>
-    <text x={0} y={-5} fontSize={9} fill="#888">
-      {node.name}
-    </text>
-    {node.ports.map((p) => (
-      <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
-        <circle r={2} fill="#333" />
-        <text
-          x={p.side === 'west' ? 4 : -4}
-          y={0}
-          textAnchor={p.side === 'west' ? 'start' : 'end'}
-          dominantBaseline="central"
-          fontSize={8}
-          fill="#555"
-        >
-          {p.name}
-        </text>
-      </g>
-    ))}
-  </>
-);
-
-const ModulePortBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: string; selected: boolean }) => {
+const ModulePortBody = ({
+  node,
+  fill,
+  label,
+  selected,
+}: {
+  node: LaidOutNode;
+  fill?: string;
+  label?: string;
+  selected: boolean;
+}) => {
   const isInput = node.kind === 'modulePortIn';
   const w = node.width;
   const h = node.height;
@@ -147,7 +208,7 @@ const ModulePortBody = ({ node, fill, selected }: { node: LaidOutNode; fill?: st
         fontSize={11}
         fill="#222"
       >
-        {node.label}
+        {label ?? node.label}
       </text>
     </>
   );
@@ -158,16 +219,22 @@ export const DiagramContents = ({
   styles,
   selection,
   dragPos,
+  wpDrag,
   onNodePointerDown,
   onNodeDoubleClick,
   onEdgeClick,
+  onEdgePointerDown,
+  onWaypointPointerDown,
+  onWaypointDoubleClick,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
   selection?: Selection;
   /** ドラッグ中ノードの一時座標(key → 座標) */
   dragPos?: { key: string; x: number; y: number } | null;
-} & NodeHandlers) => {
+  /** ドラッグ中ウェイポイントの一時経路 */
+  wpDrag?: WaypointDrag | null;
+} & Handlers) => {
   const nodeByKey = useMemo(
     () => new Map(diagram.nodes.map((n) => [n.key, n])),
     [diagram.nodes],
@@ -191,10 +258,73 @@ export const DiagramContents = ({
   return (
     <>
       {diagram.edges.map((edge) => {
-        const key = edgeStyleKey(edge);
-        const selected = selection?.kind === 'net' && selection.key === key;
-        const color = selected ? SELECT_COLOR : (styles?.netColors?.[key] ?? DEFAULT_EDGE_COLOR);
+        const netKey = edgeStyleKey(edge);
+        const routeKey = edgeRouteKey(edge);
+        const selected = selection?.kind === 'net' && selection.key === netKey;
+        const color = selected ? SELECT_COLOR : (styles?.netColors?.[netKey] ?? DEFAULT_EDGE_COLOR);
         const width = (edge.bitWidth > 1 ? 2.5 : 1.2) + (selected ? 0.8 : 0);
+
+        // 手動経路(ドラッグ中はその一時経路)を優先
+        const custom =
+          wpDrag && wpDrag.netKey === netKey && wpDrag.routeKey === routeKey
+            ? wpDrag.points
+            : (styles?.netRoutes?.[netKey]?.[routeKey] ?? null);
+
+        if (custom && custom.length > 0) {
+          const a = endpointAbs(edge.from);
+          const b = endpointAbs(edge.to);
+          if (!a || !b) return null;
+          const pts = [a, ...custom, b];
+          const pointsAttr = pts.map((p) => `${p.x},${p.y}`).join(' ');
+          return (
+            <g key={edge.id}>
+              <polyline points={pointsAttr} fill="none" stroke={color} strokeWidth={width}>
+                <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
+              </polyline>
+              {onEdgeClick && (
+                <polyline
+                  points={pointsAttr}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={9}
+                  style={{ cursor: 'pointer' }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEdgeClick(edge);
+                  }}
+                  onPointerDown={
+                    selected && onEdgePointerDown
+                      ? (e) => onEdgePointerDown(edge, pts, custom, e)
+                      : undefined
+                  }
+                />
+              )}
+              {selected &&
+                custom.map((p, i) => (
+                  <circle
+                    key={i}
+                    cx={p.x}
+                    cy={p.y}
+                    r={3.5}
+                    fill="#fff"
+                    stroke={SELECT_COLOR}
+                    strokeWidth={1.5}
+                    style={{ cursor: 'move' }}
+                    onPointerDown={
+                      onWaypointPointerDown
+                        ? (e) => onWaypointPointerDown(edge, i, custom, e)
+                        : undefined
+                    }
+                    onDoubleClick={
+                      onWaypointDoubleClick
+                        ? () => onWaypointDoubleClick(edge, i, custom)
+                        : undefined
+                    }
+                  />
+                ))}
+            </g>
+          );
+        }
 
         // ドラッグ中ノードに接続するエッジは、確定までポート間の直線で追従させる
         if (dragPos && (edge.from.nodeKey === dragPos.key || edge.to.nodeKey === dragPos.key)) {
@@ -234,6 +364,11 @@ export const DiagramContents = ({
                     e.stopPropagation();
                     onEdgeClick(edge);
                   }}
+                  onPointerDown={
+                    selected && onEdgePointerDown
+                      ? (e) => onEdgePointerDown(edge, points, [], e)
+                      : undefined
+                  }
                 />
               )}
               {edge.bitWidth > 1 && (
@@ -249,6 +384,7 @@ export const DiagramContents = ({
         const pos = dragPos?.key === node.key ? dragPos : node;
         const selected = selection?.kind === 'node' && selection.key === node.key;
         const fill = styles?.nodeColors?.[node.key];
+        const label = styles?.nodeLabels?.[node.key];
         return (
           <g
             key={node.id}
@@ -258,17 +394,28 @@ export const DiagramContents = ({
             onDoubleClick={onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined}
           >
             {node.kind !== 'cell' ? (
-              <ModulePortBody node={node} fill={fill} selected={selected} />
+              <ModulePortBody node={node} fill={fill} label={label} selected={selected} />
             ) : node.symbol ? (
-              <SymbolBody node={node} fill={fill} selected={selected} />
+              <SymbolBody node={node} fill={fill} label={label} selected={selected} />
             ) : (
-              <CellBody node={node} fill={fill} selected={selected} />
+              <CellBody node={node} fill={fill} label={label} selected={selected} />
             )}
           </g>
         );
       })}
     </>
   );
+};
+
+/** 点 p から線分 ab への距離 */
+const distToSegment = (p: Point, a: Point, b: Point): number => {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  const px = a.x + t * dx - p.x;
+  const py = a.y + t * dy - p.y;
+  return Math.hypot(px, py);
 };
 
 export const SchematicView = ({
@@ -278,6 +425,7 @@ export const SchematicView = ({
   onSelect,
   onNodeMoved,
   onCellDoubleClick,
+  onRouteChanged,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
@@ -288,10 +436,13 @@ export const SchematicView = ({
   onNodeMoved?: (key: string, x: number, y: number) => void;
   /** セルのダブルクリック(階層下降に使う) */
   onCellDoubleClick?: (node: LaidOutNode) => void;
+  /** ウェイポイント編集の確定(points が空なら経路削除) */
+  onRouteChanged?: (netKey: string, routeKey: string, points: Point[]) => void;
 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, scale: 1 });
   const [dragPos, setDragPos] = useState<{ key: string; x: number; y: number } | null>(null);
+  const [wpDrag, setWpDrag] = useState<WaypointDrag | null>(null);
   const panState = useRef<{ startX: number; startY: number; viewX: number; viewY: number } | null>(
     null,
   );
@@ -302,6 +453,18 @@ export const SchematicView = ({
     origX: number;
     origY: number;
   } | null>(null);
+  const wpState = useRef<WaypointDrag | null>(null);
+
+  const toWorld = useCallback(
+    (e: { clientX: number; clientY: number }): Point => {
+      const rect = svgRef.current!.getBoundingClientRect();
+      return {
+        x: (e.clientX - rect.left - view.x) / view.scale,
+        y: (e.clientY - rect.top - view.y) / view.scale,
+      };
+    },
+    [view],
+  );
 
   const onWheel = useCallback((e: React.WheelEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
@@ -334,6 +497,66 @@ export const SchematicView = ({
     [],
   );
 
+  /** 選択中エッジ上での押下: 最寄りセグメントにウェイポイントを挿入してドラッグ開始 */
+  const onEdgePointerDown = useCallback(
+    (edge: LaidOutEdge, displayedPts: Point[], custom: Point[], e: React.PointerEvent<SVGElement>) => {
+      if (!onRouteChanged) return;
+      e.stopPropagation();
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      const p = toWorld(e);
+      // displayedPts のセグメントのうち最寄りを探す。custom 経路の場合、
+      // セグメント i は custom の挿入位置 i に対応する(先頭は始点ポート)
+      let best = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i + 1 < displayedPts.length; i++) {
+        const d = distToSegment(p, displayedPts[i], displayedPts[i + 1]);
+        if (d < bestDist) {
+          bestDist = d;
+          best = i;
+        }
+      }
+      const insertAt = custom.length > 0 ? Math.min(best, custom.length) : 0;
+      const points = [...custom.slice(0, insertAt), p, ...custom.slice(insertAt)];
+      const drag: WaypointDrag = {
+        netKey: edgeStyleKey(edge),
+        routeKey: edgeRouteKey(edge),
+        points,
+        index: insertAt,
+      };
+      wpState.current = drag;
+      setWpDrag(drag);
+    },
+    [onRouteChanged, toWorld],
+  );
+
+  const onWaypointPointerDown = useCallback(
+    (edge: LaidOutEdge, index: number, custom: Point[], e: React.PointerEvent<SVGElement>) => {
+      if (!onRouteChanged) return;
+      e.stopPropagation();
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      const drag: WaypointDrag = {
+        netKey: edgeStyleKey(edge),
+        routeKey: edgeRouteKey(edge),
+        points: [...custom],
+        index,
+      };
+      wpState.current = drag;
+      setWpDrag(drag);
+    },
+    [onRouteChanged],
+  );
+
+  const onWaypointDoubleClick = useCallback(
+    (edge: LaidOutEdge, index: number, custom: Point[]) => {
+      onRouteChanged?.(
+        edgeStyleKey(edge),
+        edgeRouteKey(edge),
+        custom.filter((_, i) => i !== index),
+      );
+    },
+    [onRouteChanged],
+  );
+
   const onPointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       (e.target as Element).setPointerCapture?.(e.pointerId);
@@ -344,6 +567,15 @@ export const SchematicView = ({
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const wp = wpState.current;
+      if (wp) {
+        const p = toWorld(e);
+        const points = wp.points.map((pt, i) => (i === wp.index ? p : pt));
+        const drag = { ...wp, points };
+        wpState.current = drag;
+        setWpDrag(drag);
+        return;
+      }
       const drag = dragState.current;
       if (drag) {
         if (!onNodeMoved) return;
@@ -363,33 +595,40 @@ export const SchematicView = ({
         }));
       }
     },
-    [onNodeMoved, view.scale],
+    [onNodeMoved, toWorld, view.scale],
   );
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      const drag = dragState.current;
-      if (drag) {
-        const dx = (e.clientX - drag.startX) / view.scale;
-        const dy = (e.clientY - drag.startY) / view.scale;
-        // 動かなければ選択、動いたら移動確定
-        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
-          onSelect?.({ kind: 'node', key: drag.key });
-        } else if (onNodeMoved) {
-          onNodeMoved(drag.key, drag.origX + dx, drag.origY + dy);
+      const wp = wpState.current;
+      if (wp) {
+        onRouteChanged?.(wp.netKey, wp.routeKey, wp.points);
+      } else {
+        const drag = dragState.current;
+        if (drag) {
+          const dx = (e.clientX - drag.startX) / view.scale;
+          const dy = (e.clientY - drag.startY) / view.scale;
+          // 動かなければ選択、動いたら移動確定
+          if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
+            onSelect?.({ kind: 'node', key: drag.key });
+          } else if (onNodeMoved) {
+            onNodeMoved(drag.key, drag.origX + dx, drag.origY + dy);
+          }
+        } else if (panState.current) {
+          const moved =
+            Math.abs(e.clientX - panState.current.startX) +
+            Math.abs(e.clientY - panState.current.startY);
+          // 背景のクリック(パンなし)は選択解除
+          if (moved <= 2) onSelect?.(null);
         }
-      } else if (panState.current) {
-        const moved =
-          Math.abs(e.clientX - panState.current.startX) +
-          Math.abs(e.clientY - panState.current.startY);
-        // 背景のクリック(パンなし)は選択解除
-        if (moved <= 2) onSelect?.(null);
       }
+      wpState.current = null;
       dragState.current = null;
       panState.current = null;
+      setWpDrag(null);
       setDragPos(null);
     },
-    [onNodeMoved, onSelect, view.scale],
+    [onNodeMoved, onRouteChanged, onSelect, view.scale],
   );
 
   const onEdgeClick = useCallback(
@@ -400,7 +639,13 @@ export const SchematicView = ({
   return (
     <svg
       ref={svgRef}
-      style={{ width: '100%', height: '100%', background: '#fafafa', cursor: 'grab' }}
+      style={{
+        width: '100%',
+        height: '100%',
+        background: '#fafafa',
+        cursor: 'grab',
+        userSelect: 'none',
+      }}
       onWheel={onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -412,9 +657,13 @@ export const SchematicView = ({
           styles={styles}
           selection={selection}
           dragPos={dragPos}
+          wpDrag={wpDrag}
           onNodePointerDown={onNodePointerDown}
           onNodeDoubleClick={onCellDoubleClick}
           onEdgeClick={onSelect ? onEdgeClick : undefined}
+          onEdgePointerDown={onRouteChanged ? onEdgePointerDown : undefined}
+          onWaypointPointerDown={onRouteChanged ? onWaypointPointerDown : undefined}
+          onWaypointDoubleClick={onRouteChanged ? onWaypointDoubleClick : undefined}
         />
       </g>
     </svg>
