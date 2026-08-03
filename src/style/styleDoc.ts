@@ -34,6 +34,8 @@ export interface NodeStyle {
   hideLabel?: boolean;
   /** 下位モジュールの内部を図中に展開表示する */
   expanded?: boolean;
+  /** ポート名ラベルの位置オフセット(ポート基準・ノード相対) */
+  portLabelOffsets?: Record<string, { x: number; y: number }>;
   hint?: CellHint;
 }
 
