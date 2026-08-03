@@ -192,9 +192,13 @@ export default function App() {
     }
     const netColors: Record<string, string> = {};
     const netRoutes: Record<string, Record<string, Point[]>> = {};
+    const netWidthLabelOffsets: Record<string, Record<string, Point>> = {};
     for (const [key, style] of Object.entries(getModuleNets(styleDoc, moduleName) ?? {})) {
       if (style.color) netColors[key] = style.color;
       if (style.routes && Object.keys(style.routes).length > 0) netRoutes[key] = style.routes;
+      if (style.widthLabels && Object.keys(style.widthLabels).length > 0) {
+        netWidthLabelOffsets[key] = style.widthLabels;
+      }
     }
     return {
       nodeColors,
@@ -204,6 +208,7 @@ export default function App() {
       nodeLabelOffsets,
       portLabelOffsets,
       nodeLabelHidden,
+      netWidthLabelOffsets,
       hideNodeLabels: !showNodeNames,
       groups: getModuleGroups(styleDoc, moduleName),
     };
@@ -284,6 +289,21 @@ export default function App() {
         else delete offsets[portName];
         return withNodeStyle(prev, moduleName, key, {
           portLabelOffsets: Object.keys(offsets).length > 0 ? offsets : undefined,
+        });
+      });
+    },
+    [moduleName],
+  );
+
+  /** ビット幅数字位置の確定(null で既定位置へリセット) */
+  const onWidthLabelMoved = useCallback(
+    (netKey: string, routeKey: string, offset: Point | null) => {
+      setStyleDoc((prev) => {
+        const widthLabels = { ...getModuleNets(prev, moduleName)?.[netKey]?.widthLabels };
+        if (offset) widthLabels[routeKey] = offset;
+        else delete widthLabels[routeKey];
+        return withNetStyle(prev, moduleName, netKey, {
+          widthLabels: Object.keys(widthLabels).length > 0 ? widthLabels : undefined,
         });
       });
     },
@@ -663,6 +683,7 @@ export default function App() {
             onRouteChanged={onRouteChanged}
             onLabelMoved={onLabelMoved}
             onPortLabelMoved={onPortLabelMoved}
+            onWidthLabelMoved={onWidthLabelMoved}
           />
         ) : (
           <div className="placeholder">

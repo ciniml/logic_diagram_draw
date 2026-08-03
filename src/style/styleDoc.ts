@@ -47,6 +47,8 @@ export interface NetStyle {
    * 値は始点→終点の間に挟むウェイポイント列。
    */
   routes?: Record<string, { x: number; y: number }[]>;
+  /** ビット幅数字の位置オフセット。キーは routes と同じエッジ識別子 */
+  widthLabels?: Record<string, { x: number; y: number }>;
 }
 
 /** ノードの視覚的グループ */

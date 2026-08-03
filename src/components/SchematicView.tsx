@@ -35,6 +35,8 @@ export interface DiagramStyles {
   hideNodeLabels?: boolean;
   /** ノードキー → ノード名ラベルの個別非表示 */
   nodeLabelHidden?: Record<string, boolean>;
+  /** ネットキー → (エッジ経路キー → ビット幅数字のオフセット) */
+  netWidthLabelOffsets?: Record<string, Record<string, Point>>;
 }
 
 /** ウェイポイントドラッグ中の一時状態 */
@@ -90,6 +92,10 @@ interface Handlers {
     e: React.PointerEvent<SVGElement>,
   ) => void;
   onWaypointDoubleClick?: (edge: LaidOutEdge, index: number, custom: Point[]) => void;
+  /** ビット幅数字のドラッグ開始 */
+  onWidthLabelPointerDown?: (edge: LaidOutEdge, e: React.PointerEvent<SVGTextElement>) => void;
+  /** ビット幅数字のダブルクリック(位置リセット) */
+  onWidthLabelDoubleClick?: (edge: LaidOutEdge) => void;
 }
 
 const DEFAULT_EDGE_COLOR = '#2266aa';
@@ -407,6 +413,7 @@ export const DiagramContents = ({
   onNodeDoubleClick,
   labelDrag,
   portLabelDrag,
+  widthLabelDrag,
   onEdgeClick,
   onLabelPointerDown,
   onLabelDoubleClick,
@@ -415,6 +422,8 @@ export const DiagramContents = ({
   onEdgePointerDown,
   onWaypointPointerDown,
   onWaypointDoubleClick,
+  onWidthLabelPointerDown,
+  onWidthLabelDoubleClick,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
@@ -427,6 +436,8 @@ export const DiagramContents = ({
   labelDrag?: { key: string; x: number; y: number } | null;
   /** ドラッグ中ポート名ラベルの一時オフセット */
   portLabelDrag?: { key: string; port: string; x: number; y: number } | null;
+  /** ドラッグ中ビット幅数字の一時オフセット */
+  widthLabelDrag?: { netKey: string; routeKey: string; x: number; y: number } | null;
 } & Handlers) => {
   const nodeByKey = useMemo(
     () => new Map(diagram.nodes.map((n) => [n.key, n])),
@@ -501,6 +512,33 @@ export const DiagramContents = ({
             ? wpDrag.points
             : (styles?.netRoutes?.[netKey]?.[routeKey] ?? null);
 
+        // ビット幅数字(オフセット + ドラッグハンドラ付き)
+        const widthLabelAt = (base: Point) => {
+          const off =
+            widthLabelDrag &&
+            widthLabelDrag.netKey === netKey &&
+            widthLabelDrag.routeKey === routeKey
+              ? widthLabelDrag
+              : (styles?.netWidthLabelOffsets?.[netKey]?.[routeKey] ?? { x: 0, y: 0 });
+          return (
+            <text
+              x={base.x + 6 + off.x}
+              y={base.y - 8 + off.y}
+              fontSize={8}
+              fill={color}
+              style={onWidthLabelPointerDown ? { cursor: 'move' } : undefined}
+              onPointerDown={
+                onWidthLabelPointerDown ? (e) => onWidthLabelPointerDown(edge, e) : undefined
+              }
+              onDoubleClick={
+                onWidthLabelDoubleClick ? () => onWidthLabelDoubleClick(edge) : undefined
+              }
+            >
+              {edge.bitWidth}
+            </text>
+          );
+        };
+
         if (custom && custom.length > 0) {
           const a = endpointAbs(edge.from);
           const b = endpointAbs(edge.to);
@@ -515,9 +553,7 @@ export const DiagramContents = ({
               {edge.bitWidth > 1 && (
                 <>
                   <BusMark pts={pts} color={color} />
-                  <text x={pts[0].x + 6} y={pts[0].y - 8} fontSize={8} fill={color}>
-                    {edge.bitWidth}
-                  </text>
+                  {widthLabelAt(pts[0])}
                 </>
               )}
               {onEdgeClick && (
@@ -625,9 +661,7 @@ export const DiagramContents = ({
               {edge.bitWidth > 1 && (
                 <>
                   <BusMark pts={points} color={color} />
-                  <text x={points[0].x + 6} y={points[0].y - 8} fontSize={8} fill={color}>
-                    {edge.bitWidth}
-                  </text>
+                  {i === 0 && widthLabelAt(points[0])}
                 </>
               )}
             </g>
@@ -746,6 +780,7 @@ export const SchematicView = ({
   onRouteChanged,
   onLabelMoved,
   onPortLabelMoved,
+  onWidthLabelMoved,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
@@ -763,6 +798,8 @@ export const SchematicView = ({
   onLabelMoved?: (key: string, offset: Point | null) => void;
   /** コンテナポート名ラベル位置の確定(null でリセット) */
   onPortLabelMoved?: (key: string, portName: string, offset: Point | null) => void;
+  /** ビット幅数字位置の確定(null でリセット) */
+  onWidthLabelMoved?: (netKey: string, routeKey: string, offset: Point | null) => void;
 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, scale: 1 });
@@ -772,6 +809,12 @@ export const SchematicView = ({
   const [portLabelDrag, setPortLabelDrag] = useState<{
     key: string;
     port: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [widthLabelDrag, setWidthLabelDrag] = useState<{
+    netKey: string;
+    routeKey: string;
     x: number;
     y: number;
   } | null>(null);
@@ -801,6 +844,14 @@ export const SchematicView = ({
   const portLabelState = useRef<{
     key: string;
     port: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+  const widthLabelState = useRef<{
+    netKey: string;
+    routeKey: string;
     startX: number;
     startY: number;
     origX: number;
@@ -969,6 +1020,31 @@ export const SchematicView = ({
     [onPortLabelMoved],
   );
 
+  const onWidthLabelPointerDown = useCallback(
+    (edge: LaidOutEdge, e: React.PointerEvent<SVGTextElement>) => {
+      if (!onWidthLabelMoved) return;
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const netKey = edgeStyleKey(edge);
+      const routeKey = edgeRouteKey(edge);
+      const off = styles?.netWidthLabelOffsets?.[netKey]?.[routeKey] ?? { x: 0, y: 0 };
+      widthLabelState.current = {
+        netKey,
+        routeKey,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: off.x,
+        origY: off.y,
+      };
+    },
+    [onWidthLabelMoved, styles],
+  );
+
+  const onWidthLabelDoubleClick = useCallback(
+    (edge: LaidOutEdge) => onWidthLabelMoved?.(edgeStyleKey(edge), edgeRouteKey(edge), null),
+    [onWidthLabelMoved],
+  );
+
   /** 選択中エッジ上での押下: 最寄りセグメントにウェイポイントを挿入してドラッグ開始 */
   const onEdgePointerDown = useCallback(
     (edge: LaidOutEdge, displayedPts: Point[], custom: Point[], e: React.PointerEvent<SVGElement>) => {
@@ -1047,6 +1123,16 @@ export const SchematicView = ({
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const wlbl = widthLabelState.current;
+      if (wlbl) {
+        setWidthLabelDrag({
+          netKey: wlbl.netKey,
+          routeKey: wlbl.routeKey,
+          x: wlbl.origX + (e.clientX - wlbl.startX) / view.scale,
+          y: wlbl.origY + (e.clientY - wlbl.startY) / view.scale,
+        });
+        return;
+      }
       const plbl = portLabelState.current;
       if (plbl) {
         setPortLabelDrag({
@@ -1099,6 +1185,18 @@ export const SchematicView = ({
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const wlbl = widthLabelState.current;
+      if (wlbl) {
+        if (Math.abs(e.clientX - wlbl.startX) + Math.abs(e.clientY - wlbl.startY) > 2) {
+          onWidthLabelMoved?.(wlbl.netKey, wlbl.routeKey, {
+            x: wlbl.origX + (e.clientX - wlbl.startX) / view.scale,
+            y: wlbl.origY + (e.clientY - wlbl.startY) / view.scale,
+          });
+        }
+        widthLabelState.current = null;
+        setWidthLabelDrag(null);
+        return;
+      }
       const plbl = portLabelState.current;
       if (plbl) {
         if (Math.abs(e.clientX - plbl.startX) + Math.abs(e.clientY - plbl.startY) > 2) {
@@ -1184,12 +1282,14 @@ export const SchematicView = ({
       panState.current = null;
       labelState.current = null;
       portLabelState.current = null;
+      widthLabelState.current = null;
       setWpDrag(null);
       setDragPos(null);
       setLabelDrag(null);
       setPortLabelDrag(null);
+      setWidthLabelDrag(null);
     },
-    [diagram.nodes, groupOfNode, onLabelMoved, onNodesMoved, onPortLabelMoved, onRouteChanged, onSelect, selection, snapValue, view.scale],
+    [diagram.nodes, groupOfNode, onLabelMoved, onNodesMoved, onPortLabelMoved, onRouteChanged, onSelect, onWidthLabelMoved, selection, snapValue, view.scale],
   );
 
   const onEdgeClick = useCallback(
@@ -1241,6 +1341,7 @@ export const SchematicView = ({
           wpDrag={wpDrag}
           labelDrag={labelDrag}
           portLabelDrag={portLabelDrag}
+          widthLabelDrag={widthLabelDrag}
           onNodePointerDown={onNodePointerDown}
           onNodeDoubleClick={onCellDoubleClick}
           onEdgeClick={onSelect ? onEdgeClick : undefined}
@@ -1248,6 +1349,8 @@ export const SchematicView = ({
           onLabelDoubleClick={onLabelMoved ? onLabelDoubleClick : undefined}
           onPortLabelPointerDown={onPortLabelMoved ? onPortLabelPointerDown : undefined}
           onPortLabelDoubleClick={onPortLabelMoved ? onPortLabelDoubleClick : undefined}
+          onWidthLabelPointerDown={onWidthLabelMoved ? onWidthLabelPointerDown : undefined}
+          onWidthLabelDoubleClick={onWidthLabelMoved ? onWidthLabelDoubleClick : undefined}
           onEdgePointerDown={onRouteChanged ? onEdgePointerDown : undefined}
           onWaypointPointerDown={onRouteChanged ? onWaypointPointerDown : undefined}
           onWaypointDoubleClick={onRouteChanged ? onWaypointDoubleClick : undefined}
