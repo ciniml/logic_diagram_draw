@@ -31,6 +31,7 @@ import {
   type StyleDoc,
 } from './style/styleDoc';
 import { computeCellHints, reconcileStyle } from './style/reconcile';
+import { diagramStylesFromStyle, layoutInputsFromStyle } from './style/toDiagram';
 import type { DiagramTheme } from './style/styleDoc';
 import {
   createSymbolContext,
@@ -135,13 +136,12 @@ export default function App() {
     if (params.has('sample')) loadSample(params.get('sample') || 'counter');
   }, [loadSample]);
 
-  const symbolCtx = useMemo(() => {
-    const overrides: Record<string, string> = {};
-    for (const [key, style] of Object.entries(getModuleNodes(styleDoc, moduleName) ?? {})) {
-      if (style.symbol) overrides[key] = style.symbol;
-    }
-    return createSymbolContext(symbolLibrary, overrides);
-  }, [styleDoc, moduleName, symbolLibrary]);
+  const layoutInputs = useMemo(() => layoutInputsFromStyle(styleDoc, moduleName), [styleDoc, moduleName]);
+
+  const symbolCtx = useMemo(
+    () => createSymbolContext(symbolLibrary, layoutInputs.symbolOverrides),
+    [symbolLibrary, layoutInputs],
+  );
 
   useEffect(() => {
     const module = netlist?.modules[moduleName];
@@ -161,18 +161,7 @@ export default function App() {
       return;
     }
     setOrphans(orphans);
-    const nodeStyles = getModuleNodes(styleDoc, moduleName) ?? {};
-    const expandedKeys = new Set(
-      Object.entries(nodeStyles)
-        .filter(([, st]) => st.expanded)
-        .map(([key]) => key),
-    );
-    const portPositions: Record<string, Record<string, number>> = {};
-    const orientations: Record<string, NonNullable<import('./style/styleDoc').NodeStyle['orient']>> = {};
-    for (const [key, st] of Object.entries(nodeStyles)) {
-      if (st.portPositions) portPositions[key] = st.portPositions;
-      if (st.orient && (st.orient.r || st.orient.fx)) orientations[key] = st.orient;
-    }
+    const { expandedKeys, portPositions, orientations } = layoutInputs;
     let cancelled = false;
     layoutModule(
       module,
@@ -192,51 +181,12 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [netlist, moduleName, styleDoc, symbolCtx, grid.snap, grid.size]);
+  }, [netlist, moduleName, styleDoc, symbolCtx, layoutInputs, grid.snap, grid.size]);
 
-  const diagramStyles = useMemo<DiagramStyles>(() => {
-    const nodes = getModuleNodes(styleDoc, moduleName) ?? {};
-    const nodeColors: Record<string, string> = {};
-    const nodeLabels: Record<string, string> = {};
-    const nodeLabelOffsets: Record<string, Point> = {};
-    const portLabelOffsets: Record<string, Record<string, Point>> = {};
-    const nodeLabelHidden: Record<string, boolean> = {};
-    for (const [key, style] of Object.entries(nodes)) {
-      if (style.color) nodeColors[key] = style.color;
-      if (style.label) nodeLabels[key] = style.label;
-      if (style.labelOffset) nodeLabelOffsets[key] = style.labelOffset;
-      if (style.portLabelOffsets) portLabelOffsets[key] = style.portLabelOffsets;
-      if (style.hideLabel) nodeLabelHidden[key] = true;
-    }
-    const netColors: Record<string, string> = {};
-    const netRoutes: Record<string, Record<string, Point[]>> = {};
-    const netWidthLabelOffsets: Record<string, Record<string, Point>> = {};
-    const netBusMarks: Record<string, Record<string, { d?: number; flip?: boolean }>> = {};
-    for (const [key, style] of Object.entries(getModuleNets(styleDoc, moduleName) ?? {})) {
-      if (style.color) netColors[key] = style.color;
-      if (style.routes && Object.keys(style.routes).length > 0) netRoutes[key] = style.routes;
-      if (style.widthLabels && Object.keys(style.widthLabels).length > 0) {
-        netWidthLabelOffsets[key] = style.widthLabels;
-      }
-      if (style.busMarks && Object.keys(style.busMarks).length > 0) {
-        netBusMarks[key] = style.busMarks;
-      }
-    }
-    return {
-      nodeColors,
-      netColors,
-      nodeLabels,
-      netRoutes,
-      nodeLabelOffsets,
-      portLabelOffsets,
-      nodeLabelHidden,
-      netWidthLabelOffsets,
-      netBusMarks,
-      theme: styleDoc.theme,
-      hideNodeLabels: !showNodeNames,
-      groups: getModuleGroups(styleDoc, moduleName),
-    };
-  }, [styleDoc, moduleName, showNodeNames]);
+  const diagramStyles = useMemo<DiagramStyles>(
+    () => diagramStylesFromStyle(styleDoc, moduleName, { hideNodeLabels: !showNodeNames }),
+    [styleDoc, moduleName, showNodeNames],
+  );
 
   const selectionColor =
     singleNodeKey !== null

@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cli": "bun src/cli/index.ts",
+    "build:cli": "bun build --compile src/cli/index.ts --outfile dist-cli/diagram-cli",
+    "build:cli:full": "bun build --compile src/cli/packed.mjs --outfile dist-cli/diagram-cli-full"
   },
   "dependencies": {
     "@yowasp/yosys": "^0.65.176-dev.1145",

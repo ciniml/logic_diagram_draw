@@ -206,6 +206,17 @@ Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ�
 - 階層ナビゲーション(下位モジュールのセルをダブルクリックで下降、パンくずで復帰)
 - SVG / PNG エクスポート(`src/export/exportImage.tsx`。PNG は canvas ラスタライズ、
   将来 resvg-wasm へ置換予定)
+- CLI(`src/cli/`、実行系は Bun): ネットリスト JSON または HDL(.v/.sv)+
+  スタイル JSON から SVG を生成。StyleDoc → レイアウト入力/描画スタイルの変換は
+  `src/style/toDiagram.ts` に抽出して UI と共用(出力のずれ防止)。
+  - `npm run cli -- <入力> [-s style.json] [-o out.svg] [-m module] [--symbols lib.json]`
+  - `npm run build:cli` — 単一バイナリ(JSON 入力のみ、約 100MB)
+  - `npm run build:cli:full` — HDL 対応版(yowasp の wasm 資産 52MB を同梱し
+    初回起動時に `~/.cache/logic-diagram-cli/` へ展開、約 150MB)。
+    クロスコンパイルは `bun build --compile --target=bun-<os>-<arch>`
+  - Bun/Deno では elkjs の fake worker が `self` の有無で誤判定するため、
+    `src/cli/runtimeShim.ts` で先に `self` を消す。HDL 入力は Node 21 の V8 では
+    Yosys WASM が動かないため Bun 必須(JSON 入力のみなら Node でも可)
 
 ## 今後のステップ
 

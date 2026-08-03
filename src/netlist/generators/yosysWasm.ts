@@ -17,6 +17,18 @@ const IN_FILE = 'design.sv';
 const OUT_FILE = 'out.json';
 const SCRIPT = `read_verilog -sv ${IN_FILE}; hierarchy -auto-top; proc; opt_clean; write_json ${OUT_FILE}`;
 
+type YowaspYosys = typeof import('@yowasp/yosys');
+
+/**
+ * @yowasp/yosys のロード方法の差し替え口。単一バイナリ CLI では wasm 資産を
+ * キャッシュへ展開した先の bundle.js を import するため、エントリ側で上書きする。
+ */
+const loadYosys = (): Promise<YowaspYosys> => {
+  const hook = (globalThis as { __loadYowaspYosys?: () => Promise<YowaspYosys> })
+    .__loadYowaspYosys;
+  return hook ? hook() : import('@yowasp/yosys');
+};
+
 export const yosysWasmGenerator: NetlistGenerator = {
   id: 'yosys-wasm',
   displayName: 'Yosys (WebAssembly)',
@@ -27,7 +39,7 @@ export const yosysWasmGenerator: NetlistGenerator = {
   },
 
   async generate({ fileName, content }: GenerateInput): Promise<GenerateResult> {
-    const { runYosys } = await import('@yowasp/yosys');
+    const { runYosys } = await loadYosys();
     const logs: string[] = [];
     const decoder = new TextDecoder();
     const collect = (bytes: Uint8Array | null) => {
@@ -46,8 +58,11 @@ export const yosysWasmGenerator: NetlistGenerator = {
         logs.join('\n'),
       );
     }
-    const json = out?.[OUT_FILE];
-    if (typeof json !== 'string') {
+    // 実行環境により文字列/バイト列のどちらでも返り得る
+    const raw = out?.[OUT_FILE];
+    const json =
+      typeof raw === 'string' ? raw : raw instanceof Uint8Array ? decoder.decode(raw) : null;
+    if (json === null) {
       throw new NetlistGenerateError('Yosys produced no output', 'yosys-wasm', logs.join('\n'));
     }
     return {
