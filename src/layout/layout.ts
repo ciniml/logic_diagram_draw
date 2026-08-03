@@ -590,20 +590,12 @@ export const layoutModule = async (
     edges: laidOutEdges,
   };
 
-  // 自動配置(保存座標なし)のときは、後処理でノード座標をグリッドへ丸める。
-  // エッジは両端のズレ量が同じなら経路ごと平行移動し、異なる場合は端点のみ
-  // 直交性を保って追従させる(ELK interactive の再実行は座標を再正規化して
-  // しまい、グリッドに載らないため使わない)
-  if (!hasPositions && gridSnap && gridSnap > 0) {
-    const g = gridSnap;
-    const delta = new Map<string, Point>();
-    for (const n of diagramOut.nodes) {
-      if (n.key.includes('/')) continue;
-      delta.set(n.key, {
-        x: Math.round(n.x / g) * g - n.x,
-        y: Math.round(n.y / g) * g - n.y,
-      });
-    }
+  /**
+   * ノード移動量をダイアグラムへ適用する。ノードを移動し、エッジは両端の
+   * ズレ量が同じなら経路ごと平行移動、異なる場合は端点のみ直交性を保って追従。
+   * 内部ノード("親/子" キー)は親コンテナの移動量に従う。
+   */
+  const applyDeltas = (delta: Map<string, Point>) => {
     const deltaOf = (key: string): Point => {
       const slash = key.indexOf('/');
       return delta.get(slash < 0 ? key : key.slice(0, slash)) ?? { x: 0, y: 0 };
@@ -636,6 +628,31 @@ export const layoutModule = async (
         moveEnd(e.sections[e.sections.length - 1], false, dt);
       }
     }
+  };
+
+  if (hasPositions) {
+    // ユーザー指定座標を正とする: interactive は間隔制約などで座標を動かすため、
+    // 保存座標を持つノードはレイアウト後に必ずその座標へ戻す
+    const delta = new Map<string, Point>();
+    for (const n of diagramOut.nodes) {
+      if (n.key.includes('/')) continue;
+      const stored = positions?.[n.key];
+      if (stored?.x === undefined || stored?.y === undefined) continue;
+      delta.set(n.key, { x: stored.x - n.x, y: stored.y - n.y });
+    }
+    applyDeltas(delta);
+  } else if (gridSnap && gridSnap > 0) {
+    // 自動配置(保存座標なし)のときは、後処理でノード座標をグリッドへ丸める
+    const g = gridSnap;
+    const delta = new Map<string, Point>();
+    for (const n of diagramOut.nodes) {
+      if (n.key.includes('/')) continue;
+      delta.set(n.key, {
+        x: Math.round(n.x / g) * g - n.x,
+        y: Math.round(n.y / g) * g - n.y,
+      });
+    }
+    applyDeltas(delta);
   }
   return diagramOut;
 };
