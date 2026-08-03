@@ -173,10 +173,12 @@ export default function App() {
     const nodeColors: Record<string, string> = {};
     const nodeLabels: Record<string, string> = {};
     const nodeLabelOffsets: Record<string, Point> = {};
+    const portLabelOffsets: Record<string, Record<string, Point>> = {};
     for (const [key, style] of Object.entries(nodes)) {
       if (style.color) nodeColors[key] = style.color;
       if (style.label) nodeLabels[key] = style.label;
       if (style.labelOffset) nodeLabelOffsets[key] = style.labelOffset;
+      if (style.portLabelOffsets) portLabelOffsets[key] = style.portLabelOffsets;
     }
     const netColors: Record<string, string> = {};
     const netRoutes: Record<string, Record<string, Point[]>> = {};
@@ -190,6 +192,7 @@ export default function App() {
       nodeLabels,
       netRoutes,
       nodeLabelOffsets,
+      portLabelOffsets,
       groups: getModuleGroups(styleDoc, moduleName),
     };
   }, [styleDoc, moduleName]);
@@ -235,6 +238,21 @@ export default function App() {
       setStyleDoc((prev) =>
         withNodeStyle(prev, moduleName, key, { labelOffset: offset ?? undefined }),
       );
+    },
+    [moduleName],
+  );
+
+  /** コンテナポート名ラベル位置の確定(null で既定位置へリセット) */
+  const onPortLabelMoved = useCallback(
+    (key: string, portName: string, offset: Point | null) => {
+      setStyleDoc((prev) => {
+        const offsets = { ...getModuleNodes(prev, moduleName)?.[key]?.portLabelOffsets };
+        if (offset) offsets[portName] = offset;
+        else delete offsets[portName];
+        return withNodeStyle(prev, moduleName, key, {
+          portLabelOffsets: Object.keys(offsets).length > 0 ? offsets : undefined,
+        });
+      });
     },
     [moduleName],
   );
@@ -588,6 +606,7 @@ export default function App() {
             onCellDoubleClick={onCellDoubleClick}
             onRouteChanged={onRouteChanged}
             onLabelMoved={onLabelMoved}
+            onPortLabelMoved={onPortLabelMoved}
           />
         ) : (
           <div className="placeholder">
