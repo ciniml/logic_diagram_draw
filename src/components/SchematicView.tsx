@@ -792,16 +792,30 @@ export const DiagramContents = ({
 
         // ドラッグ中: 両端とも動くエッジは経路ごと平行移動、片側のみは直線で追従
         if (dragPos && inDrag(edge.from.nodeKey) && inDrag(edge.to.nodeKey)) {
-          return edge.sections.map((points, i) => (
-            <polyline
-              key={`${edge.id}:${i}`}
-              points={points.map((p) => `${p.x + dragPos.dx},${p.y + dragPos.dy}`).join(' ')}
-              fill="none"
-              stroke={color}
-              strokeWidth={width}
-              opacity={0.8}
-            />
-          ));
+          return (
+            <g key={edge.id}>
+              {edge.sections.map((points, i) => (
+                <polyline
+                  key={i}
+                  points={points.map((p) => `${p.x + dragPos.dx},${p.y + dragPos.dy}`).join(' ')}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth={width}
+                  opacity={0.8}
+                />
+              ))}
+              {edge.junctionPoints?.map((jp, j) => (
+                <circle
+                  key={`jp:${j}`}
+                  cx={jp.x + dragPos.dx}
+                  cy={jp.y + dragPos.dy}
+                  r={2.4}
+                  fill={color}
+                  opacity={0.8}
+                />
+              ))}
+            </g>
+          );
         }
         if (dragPos && (inDrag(edge.from.nodeKey) || inDrag(edge.to.nodeKey))) {
           const a = endpointAbs(edge.from);
@@ -853,6 +867,10 @@ export const DiagramContents = ({
                   {widthLabelAt(points[0])}
                 </>
               )}
+              {i === 0 &&
+                edge.junctionPoints?.map((jp, j) => (
+                  <circle key={`jp:${j}`} cx={jp.x} cy={jp.y} r={2.4} fill={color} />
+                ))}
             </g>
           );
         });

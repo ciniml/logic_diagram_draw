@@ -81,6 +81,8 @@ export interface LaidOutEdge {
   to: EdgeNodeRef;
   /** コンテナ境界の接続スタブ(幅表示などを抑制する) */
   stub?: boolean;
+  /** 経路共有(mergeEdges)の分岐点 */
+  junctionPoints?: Point[];
 }
 
 export interface LaidOutDiagram {
@@ -340,6 +342,8 @@ export const layoutModule = async (
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
       'elk.edgeRouting': 'ORTHOGONAL',
+      // 同一ポートから出るエッジの経路を共有し、分岐点(junction)を得る
+      'elk.layered.mergeEdges': 'true',
       'elk.spacing.nodeNode': '25',
       'elk.layered.spacing.nodeNodeBetweenLayers': '45',
       'elk.spacing.edgeNode': '12',
@@ -385,6 +389,7 @@ export const layoutModule = async (
         ...e,
         id: `${container.name}/${e.id}`,
         sections: e.sections.map((pts) => pts.map((p) => ({ x: p.x + ox, y: p.y + oy }))),
+        junctionPoints: e.junctionPoints?.map((p) => ({ x: p.x + ox, y: p.y + oy })),
         netName: e.netName !== undefined ? `${container.name}/${e.netName}` : undefined,
         from: { ...e.from, nodeKey: `${prefix}${e.from.nodeKey}` },
         to: { ...e.to, nodeKey: `${prefix}${e.to.nodeKey}` },
@@ -461,6 +466,7 @@ export const layoutModule = async (
       netName: meta.netName,
       from: meta.from,
       to: meta.to,
+      junctionPoints: e.junctionPoints?.map((p) => ({ x: p.x, y: p.y })),
     });
   }
 
