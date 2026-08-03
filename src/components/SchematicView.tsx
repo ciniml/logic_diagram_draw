@@ -177,6 +177,50 @@ const closestAlong = (pts: Point[], q: Point): number => {
   return best;
 };
 
+/**
+ * 同じ点から始まる 2 本の折れ線が分かれる位置を求める。
+ * 完全に重なったまま終わる(分岐しない)場合は null。
+ */
+const divergencePoint = (A: Point[], B: Point[]): Point | null => {
+  const eq = (p: Point, q: Point) => Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5;
+  if (A.length < 2 || B.length < 2 || !eq(A[0], B[0])) return null;
+  let ia = 0;
+  let ib = 0;
+  let pa = A[0];
+  let pb = B[0];
+  for (let guard = 0; guard < 1000; guard++) {
+    if (ia >= A.length - 1 || ib >= B.length - 1) return null;
+    const da = { x: A[ia + 1].x - pa.x, y: A[ia + 1].y - pa.y };
+    const db = { x: B[ib + 1].x - pb.x, y: B[ib + 1].y - pb.y };
+    const la = Math.hypot(da.x, da.y);
+    const lb = Math.hypot(db.x, db.y);
+    if (la < 0.5) {
+      ia++;
+      pa = A[ia];
+      continue;
+    }
+    if (lb < 0.5) {
+      ib++;
+      pb = B[ib];
+      continue;
+    }
+    const dot = (da.x * db.x + da.y * db.y) / (la * lb);
+    if (dot < 0.999) return pa;
+    const step = Math.min(la, lb);
+    pa = { x: pa.x + (da.x / la) * step, y: pa.y + (da.y / la) * step };
+    pb = { x: pb.x + (db.x / lb) * step, y: pb.y + (db.y / lb) * step };
+    if (step >= la - 0.01) {
+      ia++;
+      pa = A[ia];
+    }
+    if (step >= lb - 0.01) {
+      ib++;
+      pb = B[ib];
+    }
+  }
+  return null;
+};
+
 /** バス(多ビット)エッジの斜線マーク。d で経路上の位置、flip で向きを反転 */
 const BusMark = ({
   pts,
@@ -629,6 +673,54 @@ export const DiagramContents = ({
       : { x: pos.x, y: pos.y + node.height / 2 };
   };
 
+  /** 表示中の経路点列(手動経路があればそれを優先) */
+  const displayedPts = (edge: LaidOutEdge): Point[] | null => {
+    const netKey = edgeStyleKey(edge);
+    const routeKey = edgeRouteKey(edge);
+    const custom =
+      wpDrag && wpDrag.netKey === netKey && wpDrag.routeKey === routeKey
+        ? wpDrag.points
+        : (styles?.netRoutes?.[netKey]?.[routeKey] ?? null);
+    if (custom && custom.length > 0) {
+      const a = endpointAbs(edge.from);
+      const b = endpointAbs(edge.to);
+      return a && b ? [a, ...custom, b] : null;
+    }
+    return edge.sections[0] ?? null;
+  };
+
+  // 分岐点ドット: 同一ネット・同一始点のエッジ群について、表示中の経路が
+  // 実際に分かれる位置を計算する(手動経路にも追従し、古い分岐点は残らない)
+  const junctionDots: { x: number; y: number; color: string }[] = [];
+  {
+    const groups = new Map<string, LaidOutEdge[]>();
+    for (const e of diagram.edges) {
+      if (e.stub) continue;
+      if (dragPos && (inDrag(e.from.nodeKey) || inDrag(e.to.nodeKey))) continue;
+      const gk = `${edgeStyleKey(e)}|${e.from.nodeKey}.${e.from.port ?? ''}`;
+      const list = groups.get(gk);
+      if (list) list.push(e);
+      else groups.set(gk, [e]);
+    }
+    for (const [gk, list] of groups) {
+      if (list.length < 2) continue;
+      const netKey = gk.slice(0, gk.indexOf('|'));
+      const color = styles?.netColors?.[netKey] ?? DEFAULT_EDGE_COLOR;
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const A = displayedPts(list[i]);
+          const B = displayedPts(list[j]);
+          if (!A || !B) continue;
+          const p = divergencePoint(A, B);
+          if (!p) continue;
+          if (!junctionDots.some((d) => Math.abs(d.x - p.x) < 1 && Math.abs(d.y - p.y) < 1)) {
+            junctionDots.push({ x: p.x, y: p.y, color });
+          }
+        }
+      }
+    }
+  }
+
   return (
     <>
       {Object.entries(styles?.groups ?? {}).map(([gid, g]) => {
@@ -792,30 +884,16 @@ export const DiagramContents = ({
 
         // ドラッグ中: 両端とも動くエッジは経路ごと平行移動、片側のみは直線で追従
         if (dragPos && inDrag(edge.from.nodeKey) && inDrag(edge.to.nodeKey)) {
-          return (
-            <g key={edge.id}>
-              {edge.sections.map((points, i) => (
-                <polyline
-                  key={i}
-                  points={points.map((p) => `${p.x + dragPos.dx},${p.y + dragPos.dy}`).join(' ')}
-                  fill="none"
-                  stroke={color}
-                  strokeWidth={width}
-                  opacity={0.8}
-                />
-              ))}
-              {edge.junctionPoints?.map((jp, j) => (
-                <circle
-                  key={`jp:${j}`}
-                  cx={jp.x + dragPos.dx}
-                  cy={jp.y + dragPos.dy}
-                  r={2.4}
-                  fill={color}
-                  opacity={0.8}
-                />
-              ))}
-            </g>
-          );
+          return edge.sections.map((points, i) => (
+            <polyline
+              key={`${edge.id}:${i}`}
+              points={points.map((p) => `${p.x + dragPos.dx},${p.y + dragPos.dy}`).join(' ')}
+              fill="none"
+              stroke={color}
+              strokeWidth={width}
+              opacity={0.8}
+            />
+          ));
         }
         if (dragPos && (inDrag(edge.from.nodeKey) || inDrag(edge.to.nodeKey))) {
           const a = endpointAbs(edge.from);
@@ -867,14 +945,13 @@ export const DiagramContents = ({
                   {widthLabelAt(points[0])}
                 </>
               )}
-              {i === 0 &&
-                edge.junctionPoints?.map((jp, j) => (
-                  <circle key={`jp:${j}`} cx={jp.x} cy={jp.y} r={2.4} fill={color} />
-                ))}
             </g>
           );
         });
       })}
+      {junctionDots.map((d, i) => (
+        <circle key={`junction:${i}`} cx={d.x} cy={d.y} r={2.4} fill={d.color} />
+      ))}
       {wpDrag?.guides?.map((g, i) => (
         <line
           key={`guide:${i}`}
