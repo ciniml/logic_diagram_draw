@@ -395,16 +395,13 @@ const ModulePortBody = ({
   node,
   fill,
   label,
-  labelOffset,
-  labelDragging,
   selected,
-  labelHandlers,
 }: {
   node: LaidOutNode;
   fill?: string;
   label?: string;
-  labelOffset: Point;
-  /** 矢羽の中央テキストはポート名そのものなので非表示対象にしない */
+  /** 矢羽の中央テキストはポート名そのものなので、位置固定・非表示対象外 */
+  labelOffset?: Point;
   showLabel?: boolean;
   labelDragging?: boolean;
   selected: boolean;
@@ -425,21 +422,15 @@ const ModulePortBody = ({
         stroke={selected ? SELECT_COLOR : '#333'}
         strokeWidth={selected ? 2.4 : 1.2}
       />
-      {labelDragging && (
-        <LeaderLine
-          from={{ x: (isInput ? (w - 8) / 2 : (w + 8) / 2) + labelOffset.x, y: h / 2 + labelOffset.y }}
-          to={{ x: (isInput ? (w - 8) / 2 : (w + 8) / 2), y: h / 2 }}
-        />
-      )}
-      {/* 矢羽の先端 8px を除いた光学中心に置き、dy でベースラインを中央へ */}
+      {/* 矢羽の先端 8px を除いた光学中心に置き、dy でベースラインを中央へ。
+          ポート名そのものなので位置は固定(ドラッグ対象にしない) */}
       <text
-        x={(isInput ? (w - 8) / 2 : (w + 8) / 2) + labelOffset.x}
-        y={h / 2 + labelOffset.y}
+        x={isInput ? (w - 8) / 2 : (w + 8) / 2}
+        y={h / 2}
         dy="0.35em"
         textAnchor="middle"
         fontSize={11}
         fill="#222"
-        {...labelHandlers}
       >
         {label ?? node.label}
       </text>
