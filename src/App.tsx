@@ -731,6 +731,11 @@ export default function App() {
           </span>
         )}
         {error && <span className="error">{error}</span>}
+        {__REPO_URL__ && (
+          <a className="repo-link" href={__REPO_URL__} target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+        )}
       </header>
       {modulePath.length > 1 && (
         <nav className="breadcrumbs">

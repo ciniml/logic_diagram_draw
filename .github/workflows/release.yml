@@ -1,0 +1,39 @@
+# タグ v* の push で CLI 単一バイナリをクロスコンパイルし GitHub Release に添付する
+# 配布は full 版(HDL 対応、yowasp 資産同梱)のみ。Linux 1 台から全ターゲットを生成
+name: Release CLI
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - name: クロスコンパイル(5 ターゲット)
+        run: |
+          mkdir -p release
+          for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64 windows-x64; do
+            bun build --compile src/cli/packed.mjs \
+              --target="bun-${target}" \
+              --outfile "release/diagram-cli-${GITHUB_REF_NAME}-${target}"
+          done
+          ls -lh release/
+      - name: 動作確認(linux-x64 のみ)
+        run: |
+          ./release/diagram-cli-${GITHUB_REF_NAME}-linux-x64 samples/counter.json -o /tmp/check.svg
+          head -c 4 /tmp/check.svg | grep -q '<svg'
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true

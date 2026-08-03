@@ -1,0 +1,34 @@
+# push / PR ごとの品質チェック(型検査・lint・ブラウザ E2E・CLI スモーク)
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - name: 型検査 + 本番ビルド
+        run: npm run build
+      - name: lint
+        run: npm run lint
+      - name: ブラウザ E2E(システム Chrome)
+        run: npm run e2e
+      - name: CLI スモーク(Bun)
+        run: npm run e2e:cli
+      - name: 失敗時スクリーンショット
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure
+          path: e2e/output/
+          if-no-files-found: ignore
