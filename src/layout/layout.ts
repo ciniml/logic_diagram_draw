@@ -623,10 +623,27 @@ export const layoutModule = async (
         e.junctionPoints = e.junctionPoints?.map((p) => ({ x: p.x + df.x, y: p.y + df.y }));
         continue;
       }
-      if (e.sections.length > 0) {
+      if (e.sections.length === 0) continue;
+      const gap = Math.max(Math.abs(df.x - dt.x), Math.abs(df.y - dt.y));
+      if (gap <= 5) {
+        // 小さなズレ: 端点のみ追従(ELK の経路形状を保持)
         moveEnd(e.sections[0], true, df);
         moveEnd(e.sections[e.sections.length - 1], false, dt);
+        continue;
       }
+      // 大きなズレ: 中間セグメントが取り残されて宙に浮くため、
+      // 新しい端点間のシンプルな直交 Z 字経路へ引き直す
+      const first = e.sections[0];
+      const last = e.sections[e.sections.length - 1];
+      const a = { x: first[0].x + df.x, y: first[0].y + df.y };
+      const b = { x: last[last.length - 1].x + dt.x, y: last[last.length - 1].y + dt.y };
+      if (Math.abs(a.y - b.y) < 0.5 || Math.abs(a.x - b.x) < 0.5) {
+        e.sections = [[a, b]];
+      } else {
+        const midX = (a.x + b.x) / 2;
+        e.sections = [[a, { x: midX, y: a.y }, { x: midX, y: b.y }, b]];
+      }
+      e.junctionPoints = undefined;
     }
   };
 
