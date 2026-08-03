@@ -37,6 +37,8 @@ export interface DiagramStyles {
   nodeLabelHidden?: Record<string, boolean>;
   /** ネットキー → (エッジ経路キー → ビット幅数字のオフセット) */
   netWidthLabelOffsets?: Record<string, Record<string, Point>>;
+  /** ネットキー → (エッジ経路キー → バス斜線マークの調整) */
+  netBusMarks?: Record<string, Record<string, { d?: number; flip?: boolean }>>;
 }
 
 /** ウェイポイントドラッグ中の一時状態 */
@@ -100,6 +102,14 @@ interface Handlers {
   onWidthLabelPointerDown?: (edge: LaidOutEdge, e: React.PointerEvent<SVGTextElement>) => void;
   /** ビット幅数字のダブルクリック(位置リセット) */
   onWidthLabelDoubleClick?: (edge: LaidOutEdge) => void;
+  /** バス斜線マークのドラッグ開始(displayedPts は現在の経路点列) */
+  onBusMarkPointerDown?: (
+    edge: LaidOutEdge,
+    displayedPts: Point[],
+    e: React.PointerEvent<SVGElement>,
+  ) => void;
+  /** バス斜線マークのダブルクリック(向き反転) */
+  onBusMarkDoubleClick?: (edge: LaidOutEdge) => void;
 }
 
 const DEFAULT_EDGE_COLOR = '#2266aa';
@@ -118,29 +128,101 @@ const LeaderLine = ({ from, to }: { from: Point; to: Point }) => (
   />
 );
 
-/** バス(多ビット)エッジの斜線マーク: 最初のセグメント上に 45° のスラッシュを描く */
-const BusMark = ({ pts, color }: { pts: Point[]; color: string }) => {
+/** 折れ線の全長 */
+const pathLength = (pts: Point[]): number => {
+  let len = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+  }
+  return len;
+};
+
+/** 折れ線に沿って距離 d の点と、その位置の単位方向ベクトル */
+const pointAlong = (pts: Point[], d: number): { p: Point; u: Point } => {
+  let rest = Math.max(0, d);
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const dx = pts[i + 1].x - pts[i].x;
+    const dy = pts[i + 1].y - pts[i].y;
+    const len = Math.hypot(dx, dy);
+    if (len === 0) continue;
+    if (rest <= len || i + 2 >= pts.length) {
+      const t = Math.min(1, rest / len);
+      return { p: { x: pts[i].x + dx * t, y: pts[i].y + dy * t }, u: { x: dx / len, y: dy / len } };
+    }
+    rest -= len;
+  }
+  return { p: pts[0], u: { x: 1, y: 0 } };
+};
+
+/** 点 q に最も近い折れ線上の位置(経路に沿った距離) */
+const closestAlong = (pts: Point[], q: Point): number => {
+  let best = 0;
+  let bestDist = Infinity;
+  let acc = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const dx = pts[i + 1].x - pts[i].x;
+    const dy = pts[i + 1].y - pts[i].y;
+    const len2 = dx * dx + dy * dy;
+    const len = Math.sqrt(len2);
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((q.x - pts[i].x) * dx + (q.y - pts[i].y) * dy) / len2));
+    const px = pts[i].x + dx * t - q.x;
+    const py = pts[i].y + dy * t - q.y;
+    const dist = Math.hypot(px, py);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = acc + len * t;
+    }
+    acc += len;
+  }
+  return best;
+};
+
+/** バス(多ビット)エッジの斜線マーク。d で経路上の位置、flip で向きを反転 */
+const BusMark = ({
+  pts,
+  color,
+  d,
+  flip,
+  onPointerDown,
+  onDoubleClick,
+}: {
+  pts: Point[];
+  color: string;
+  d?: number;
+  flip?: boolean;
+  onPointerDown?: (e: React.PointerEvent<SVGElement>) => void;
+  onDoubleClick?: () => void;
+}) => {
   if (pts.length < 2) return null;
-  const [a, b] = pts;
-  const len = Math.hypot(b.x - a.x, b.y - a.y);
-  if (len < 6) return null;
-  const d = Math.min(10, len / 2);
-  const ux = (b.x - a.x) / len;
-  const uy = (b.y - a.y) / len;
-  const px = a.x + ux * d;
-  const py = a.y + uy * d;
-  const sx = (ux - uy) / Math.SQRT2;
-  const sy = (ux + uy) / Math.SQRT2;
+  const total = pathLength(pts);
+  if (total < 6) return null;
+  const dist = Math.max(3, Math.min(total - 3, d ?? Math.min(10, total / 2)));
+  const { p, u } = pointAlong(pts, dist);
+  const sx = flip ? (u.x + u.y) / Math.SQRT2 : (u.x - u.y) / Math.SQRT2;
+  const sy = flip ? (u.y - u.x) / Math.SQRT2 : (u.x + u.y) / Math.SQRT2;
   const L = 4.5;
   return (
-    <line
-      x1={px - sx * L}
-      y1={py - sy * L}
-      x2={px + sx * L}
-      y2={py + sy * L}
-      stroke={color}
-      strokeWidth={1.3}
-    />
+    <g>
+      <line
+        x1={p.x - sx * L}
+        y1={p.y - sy * L}
+        x2={p.x + sx * L}
+        y2={p.y + sy * L}
+        stroke={color}
+        strokeWidth={1.3}
+      />
+      {onPointerDown && (
+        <circle
+          cx={p.x}
+          cy={p.y}
+          r={6}
+          fill="transparent"
+          style={{ cursor: 'move' }}
+          onPointerDown={onPointerDown}
+          onDoubleClick={onDoubleClick}
+        />
+      )}
+    </g>
   );
 };
 
@@ -486,6 +568,7 @@ export const DiagramContents = ({
   portLabelDrag,
   portPosDrag,
   widthLabelDrag,
+  busMarkDrag,
   onEdgeClick,
   onLabelPointerDown,
   onLabelDoubleClick,
@@ -498,6 +581,8 @@ export const DiagramContents = ({
   onWaypointDoubleClick,
   onWidthLabelPointerDown,
   onWidthLabelDoubleClick,
+  onBusMarkPointerDown,
+  onBusMarkDoubleClick,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
@@ -514,6 +599,8 @@ export const DiagramContents = ({
   portPosDrag?: { key: string; port: string; y: number } | null;
   /** ドラッグ中ビット幅数字の一時オフセット */
   widthLabelDrag?: { netKey: string; routeKey: string; x: number; y: number } | null;
+  /** ドラッグ中バス斜線マークの一時位置 */
+  busMarkDrag?: { netKey: string; routeKey: string; d: number } | null;
 } & Handlers) => {
   const nodeByKey = useMemo(
     () => new Map(diagram.nodes.map((n) => [n.key, n])),
@@ -588,6 +675,23 @@ export const DiagramContents = ({
             ? wpDrag.points
             : (styles?.netRoutes?.[netKey]?.[routeKey] ?? null);
 
+        // バス斜線マークの表示パラメータとハンドラ
+        const busMarkPropsFor = (displayedPts: Point[]) => {
+          const stored = styles?.netBusMarks?.[netKey]?.[routeKey];
+          const d =
+            busMarkDrag && busMarkDrag.netKey === netKey && busMarkDrag.routeKey === routeKey
+              ? busMarkDrag.d
+              : stored?.d;
+          return {
+            d,
+            flip: stored?.flip,
+            onPointerDown: onBusMarkPointerDown
+              ? (e: React.PointerEvent<SVGElement>) => onBusMarkPointerDown(edge, displayedPts, e)
+              : undefined,
+            onDoubleClick: onBusMarkDoubleClick ? () => onBusMarkDoubleClick(edge) : undefined,
+          };
+        };
+
         // ビット幅数字(オフセット + ドラッグハンドラ付き)
         const widthLabelAt = (base: Point) => {
           const dragging =
@@ -637,7 +741,7 @@ export const DiagramContents = ({
               </polyline>
               {edge.bitWidth > 1 && !edge.stub && (
                 <>
-                  <BusMark pts={pts} color={color} />
+                  <BusMark pts={pts} color={color} {...busMarkPropsFor(pts)} />
                   {widthLabelAt(pts[0])}
                 </>
               )}
@@ -743,10 +847,10 @@ export const DiagramContents = ({
                   }
                 />
               )}
-              {edge.bitWidth > 1 && !edge.stub && (
+              {edge.bitWidth > 1 && !edge.stub && i === 0 && (
                 <>
-                  <BusMark pts={points} color={color} />
-                  {i === 0 && widthLabelAt(points[0])}
+                  <BusMark pts={points} color={color} {...busMarkPropsFor(points)} />
+                  {widthLabelAt(points[0])}
                 </>
               )}
             </g>
@@ -888,6 +992,7 @@ export const SchematicView = ({
   onPortLabelMoved,
   onPortMoved,
   onWidthLabelMoved,
+  onBusMarkChanged,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
@@ -909,6 +1014,8 @@ export const SchematicView = ({
   onPortMoved?: (key: string, portName: string, y: number | null) => void;
   /** ビット幅数字位置の確定(null でリセット) */
   onWidthLabelMoved?: (netKey: string, routeKey: string, offset: Point | null) => void;
+  /** バス斜線マークの調整確定 */
+  onBusMarkChanged?: (netKey: string, routeKey: string, mark: { d?: number; flip?: boolean }) => void;
 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, scale: 1 });
@@ -931,6 +1038,11 @@ export const SchematicView = ({
     routeKey: string;
     x: number;
     y: number;
+  } | null>(null);
+  const [busMarkDrag, setBusMarkDrag] = useState<{
+    netKey: string;
+    routeKey: string;
+    d: number;
   } | null>(null);
   const panState = useRef<{ startX: number; startY: number; viewX: number; viewY: number } | null>(
     null,
@@ -977,6 +1089,11 @@ export const SchematicView = ({
     startY: number;
     origX: number;
     origY: number;
+  } | null>(null);
+  const busMarkState = useRef<{
+    netKey: string;
+    routeKey: string;
+    pts: Point[];
   } | null>(null);
 
   const toWorld = useCallback(
@@ -1188,6 +1305,30 @@ export const SchematicView = ({
     [onWidthLabelMoved],
   );
 
+  const onBusMarkPointerDown = useCallback(
+    (edge: LaidOutEdge, displayedPts: Point[], e: React.PointerEvent<SVGElement>) => {
+      if (!onBusMarkChanged) return;
+      e.stopPropagation();
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      busMarkState.current = {
+        netKey: edgeStyleKey(edge),
+        routeKey: edgeRouteKey(edge),
+        pts: displayedPts,
+      };
+    },
+    [onBusMarkChanged],
+  );
+
+  const onBusMarkDoubleClick = useCallback(
+    (edge: LaidOutEdge) => {
+      const netKey = edgeStyleKey(edge);
+      const routeKey = edgeRouteKey(edge);
+      const stored = styles?.netBusMarks?.[netKey]?.[routeKey];
+      onBusMarkChanged?.(netKey, routeKey, { d: stored?.d, flip: !stored?.flip });
+    },
+    [onBusMarkChanged, styles],
+  );
+
   /** 選択中エッジ上での押下: 最寄りセグメントにウェイポイントを挿入してドラッグ開始 */
   const onEdgePointerDown = useCallback(
     (edge: LaidOutEdge, displayedPts: Point[], custom: Point[], e: React.PointerEvent<SVGElement>) => {
@@ -1266,6 +1407,12 @@ export const SchematicView = ({
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const bmark = busMarkState.current;
+      if (bmark) {
+        const d = closestAlong(bmark.pts, toWorld(e));
+        setBusMarkDrag({ netKey: bmark.netKey, routeKey: bmark.routeKey, d });
+        return;
+      }
       const wlbl = widthLabelState.current;
       if (wlbl) {
         setWidthLabelDrag({
@@ -1335,6 +1482,17 @@ export const SchematicView = ({
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const bmark = busMarkState.current;
+      if (bmark) {
+        const cur = busMarkDrag;
+        if (cur) {
+          const stored = styles?.netBusMarks?.[bmark.netKey]?.[bmark.routeKey];
+          onBusMarkChanged?.(bmark.netKey, bmark.routeKey, { d: cur.d, flip: stored?.flip });
+        }
+        busMarkState.current = null;
+        setBusMarkDrag(null);
+        return;
+      }
       const wlbl = widthLabelState.current;
       if (wlbl) {
         if (Math.abs(e.clientX - wlbl.startX) + Math.abs(e.clientY - wlbl.startY) > 2) {
@@ -1445,14 +1603,16 @@ export const SchematicView = ({
       portLabelState.current = null;
       portPosState.current = null;
       widthLabelState.current = null;
+      busMarkState.current = null;
       setWpDrag(null);
       setDragPos(null);
       setLabelDrag(null);
       setPortLabelDrag(null);
       setPortPosDrag(null);
       setWidthLabelDrag(null);
+      setBusMarkDrag(null);
     },
-    [diagram.nodes, groupOfNode, onLabelMoved, onNodesMoved, onPortLabelMoved, onPortMoved, onRouteChanged, onSelect, onWidthLabelMoved, selection, snapValue, view.scale],
+    [busMarkDrag, diagram.nodes, groupOfNode, onBusMarkChanged, onLabelMoved, onNodesMoved, onPortLabelMoved, onPortMoved, onRouteChanged, onSelect, onWidthLabelMoved, selection, snapValue, styles, view.scale],
   );
 
   const onEdgeClick = useCallback(
@@ -1506,6 +1666,7 @@ export const SchematicView = ({
           portLabelDrag={portLabelDrag}
           portPosDrag={portPosDrag}
           widthLabelDrag={widthLabelDrag}
+          busMarkDrag={busMarkDrag}
           onNodePointerDown={onNodePointerDown}
           onNodeDoubleClick={onCellDoubleClick}
           onEdgeClick={onSelect ? onEdgeClick : undefined}
@@ -1517,6 +1678,8 @@ export const SchematicView = ({
           onPortDoubleClick={onPortMoved ? onPortDoubleClick : undefined}
           onWidthLabelPointerDown={onWidthLabelMoved ? onWidthLabelPointerDown : undefined}
           onWidthLabelDoubleClick={onWidthLabelMoved ? onWidthLabelDoubleClick : undefined}
+          onBusMarkPointerDown={onBusMarkChanged ? onBusMarkPointerDown : undefined}
+          onBusMarkDoubleClick={onBusMarkChanged ? onBusMarkDoubleClick : undefined}
           onEdgePointerDown={onRouteChanged ? onEdgePointerDown : undefined}
           onWaypointPointerDown={onRouteChanged ? onWaypointPointerDown : undefined}
           onWaypointDoubleClick={onRouteChanged ? onWaypointDoubleClick : undefined}

@@ -51,6 +51,8 @@ export interface NetStyle {
   routes?: Record<string, { x: number; y: number }[]>;
   /** ビット幅数字の位置オフセット。キーは routes と同じエッジ識別子 */
   widthLabels?: Record<string, { x: number; y: number }>;
+  /** バス斜線マークの調整。d は経路に沿った距離、flip で向きを反転 */
+  busMarks?: Record<string, { d?: number; flip?: boolean }>;
 }
 
 /** ノードの視覚的グループ */

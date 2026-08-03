@@ -204,11 +204,15 @@ export default function App() {
     const netColors: Record<string, string> = {};
     const netRoutes: Record<string, Record<string, Point[]>> = {};
     const netWidthLabelOffsets: Record<string, Record<string, Point>> = {};
+    const netBusMarks: Record<string, Record<string, { d?: number; flip?: boolean }>> = {};
     for (const [key, style] of Object.entries(getModuleNets(styleDoc, moduleName) ?? {})) {
       if (style.color) netColors[key] = style.color;
       if (style.routes && Object.keys(style.routes).length > 0) netRoutes[key] = style.routes;
       if (style.widthLabels && Object.keys(style.widthLabels).length > 0) {
         netWidthLabelOffsets[key] = style.widthLabels;
+      }
+      if (style.busMarks && Object.keys(style.busMarks).length > 0) {
+        netBusMarks[key] = style.busMarks;
       }
     }
     return {
@@ -220,6 +224,7 @@ export default function App() {
       portLabelOffsets,
       nodeLabelHidden,
       netWidthLabelOffsets,
+      netBusMarks,
       hideNodeLabels: !showNodeNames,
       groups: getModuleGroups(styleDoc, moduleName),
     };
@@ -330,6 +335,21 @@ export default function App() {
         else delete widthLabels[routeKey];
         return withNetStyle(prev, moduleName, netKey, {
           widthLabels: Object.keys(widthLabels).length > 0 ? widthLabels : undefined,
+        });
+      });
+    },
+    [moduleName],
+  );
+
+  /** バス斜線マークの調整確定 */
+  const onBusMarkChanged = useCallback(
+    (netKey: string, routeKey: string, mark: { d?: number; flip?: boolean }) => {
+      setStyleDoc((prev) => {
+        const busMarks = { ...getModuleNets(prev, moduleName)?.[netKey]?.busMarks };
+        if (mark.d === undefined && !mark.flip) delete busMarks[routeKey];
+        else busMarks[routeKey] = mark;
+        return withNetStyle(prev, moduleName, netKey, {
+          busMarks: Object.keys(busMarks).length > 0 ? busMarks : undefined,
         });
       });
     },
@@ -746,6 +766,7 @@ export default function App() {
             onPortLabelMoved={onPortLabelMoved}
             onPortMoved={onPortMoved}
             onWidthLabelMoved={onWidthLabelMoved}
+            onBusMarkChanged={onBusMarkChanged}
           />
         ) : (
           <div className="placeholder">
