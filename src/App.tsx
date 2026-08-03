@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import './App.css';
 import { createDefaultGenerators, createDefaultRegistry } from './netlist/registry';
 import type { Netlist } from './netlist/model';
-import { layoutModule, type LaidOutDiagram, type LaidOutNode, type Point } from './layout/layout';
+import {
+  CONTAINER_HEADER,
+  layoutModule,
+  type LaidOutDiagram,
+  type LaidOutNode,
+  type Point,
+} from './layout/layout';
 import {
   SchematicView,
   type DiagramStyles,
@@ -349,7 +355,8 @@ export default function App() {
         const slash = key.indexOf('/');
         if (slash < 0) return { x, y };
         const parent = containerPos.get(key.slice(0, slash));
-        return parent ? { x: x - parent.x, y: y - parent.y } : { x, y };
+        // 子図の座標原点はコンテナ左上ではなくタイトル帯の直下
+        return parent ? { x: x - parent.x, y: y - parent.y - CONTAINER_HEADER } : { x, y };
       };
       setStyleDoc((prev) => {
         const prevNodes = getModuleNodes(prev, moduleName) ?? {};

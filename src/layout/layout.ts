@@ -48,6 +48,8 @@ export interface LaidOutNode {
   expanded?: boolean;
   /** 展開されたコンテナの内部ノード */
   inner?: boolean;
+  /** 描画しないノード(座標保存のためだけに diagram へ含める) */
+  hidden?: boolean;
   /** 箱の中央ラベル */
   label: string;
   x: number;
@@ -98,8 +100,8 @@ export interface ExpandOptions {
 
 const PORT_PITCH = 16;
 const CHAR_W = 7.5;
-/** コンテナ上部のタイトル帯の高さ */
-const CONTAINER_HEADER = 16;
+/** コンテナ上部のタイトル帯の高さ(子図の座標原点はこの帯の直下) */
+export const CONTAINER_HEADER = 16;
 
 /** 保存座標を尊重する ELK interactive 戦略一式 */
 const INTERACTIVE_OPTS = {
@@ -358,14 +360,16 @@ export const layoutModule = async (
     const ox = container.x;
     const oy = container.y + CONTAINER_HEADER;
     for (const n of cd.nodes) {
-      // 子図の境界矢羽ノードは描画しない(経路のアンカーとしてのみ使う)。
-      // コンテナ境界ポートがその役割を担う
-      if (n.kind !== 'cell') continue;
+      // 子図の境界矢羽ノードは描画しない(経路のアンカーとしてのみ使う。
+      // コンテナ境界ポートがその役割を担う)が、座標は保存対象として残す。
+      // これが無いと interactive 再レイアウトのたびに矢羽が自動配置され、
+      // 内部配置全体が揺らいでしまう
       nodes.push({
         ...n,
         id: `${container.id}/${n.id}`,
         key: `${prefix}${n.key}`,
         inner: true,
+        hidden: n.kind !== 'cell' || undefined,
         x: n.x + ox,
         y: n.y + oy,
       });

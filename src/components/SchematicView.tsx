@@ -724,7 +724,7 @@ export const DiagramContents = ({
           strokeDasharray="4 3"
         />
       ))}
-      {diagram.nodes.filter((n) => !n.expanded).map((node) => renderNode(node))}
+      {diagram.nodes.filter((n) => !n.expanded && !n.hidden).map((node) => renderNode(node))}
       {/* コンテナのポート丸・ポート名は配線類より前面に描く */}
       {diagram.nodes
         .filter((n) => n.expanded)
