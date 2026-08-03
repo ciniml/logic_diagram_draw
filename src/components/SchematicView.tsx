@@ -221,6 +221,35 @@ const divergencePoint = (A: Point[], B: Point[]): Point | null => {
   return null;
 };
 
+/** ジャンプ(飛び越え)の半径 */
+const HOP_R = 4;
+
+/**
+ * 折れ線をパス文字列にする。hops は「セグメント番号 → そのセグメント上の
+ * 交差点 x 座標(水平セグメント)」で、そこに上向き半円のジャンプを入れる。
+ */
+const pathWithHops = (pts: Point[], hops: Map<number, number[]>): string => {
+  let d = `M ${pts[0].x} ${pts[0].y}`;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const xs = hops.get(i);
+    if (!xs || xs.length === 0 || Math.abs(a.y - b.y) > 0.5) {
+      d += ` L ${b.x} ${b.y}`;
+      continue;
+    }
+    const dir = Math.sign(b.x - a.x) || 1;
+    const sorted = [...xs].sort((p, q) => (p - q) * dir);
+    for (const hx of sorted) {
+      d += ` L ${hx - HOP_R * dir} ${a.y}`;
+      // 進行方向によらず上向き(y-)に膨らむ半円
+      d += ` A ${HOP_R} ${HOP_R} 0 0 ${dir > 0 ? 1 : 0} ${hx + HOP_R * dir} ${a.y}`;
+    }
+    d += ` L ${b.x} ${b.y}`;
+  }
+  return d;
+};
+
 /** バス(多ビット)エッジの斜線マーク。d で経路上の位置、flip で向きを反転 */
 const BusMark = ({
   pts,
@@ -667,7 +696,9 @@ export const DiagramContents = ({
       const port = node.ports.find((p) => p.name === ref.port);
       return port ? { x: pos.x + port.x, y: pos.y + port.y } : null;
     }
-    // 境界ポートのピンは矢羽の先端(入力: 右端 / 出力: 左端)
+    // 境界ポートのピンは矢羽の先端(入力: 右端 / 出力: 左端)。
+    // 埋め込みの点アンカー(hidden)は中心
+    if (node.hidden) return { x: pos.x + node.width / 2, y: pos.y + node.height / 2 };
     return node.kind === 'modulePortIn'
       ? { x: pos.x + node.width, y: pos.y + node.height / 2 }
       : { x: pos.x, y: pos.y + node.height / 2 };
@@ -718,6 +749,46 @@ export const DiagramContents = ({
           }
         }
       }
+    }
+  }
+
+  // ワイヤジャンプ: 異なるネットのエッジが交差する位置で、水平セグメント側が
+  // 垂直セグメントを半円で飛び越える
+  const hopsByEdge = new Map<string, Map<number, number[]>>();
+  {
+    const all = diagram.edges
+      .map((e) => ({ e, pts: displayedPts(e), netKey: edgeStyleKey(e) }))
+      .filter((x): x is { e: LaidOutEdge; pts: Point[]; netKey: string } => x.pts !== null);
+    for (const me of all) {
+      if (dragPos && (inDrag(me.e.from.nodeKey) || inDrag(me.e.to.nodeKey))) continue;
+      let hops: Map<number, number[]> | undefined;
+      for (let i = 0; i + 1 < me.pts.length; i++) {
+        const a = me.pts[i];
+        const b = me.pts[i + 1];
+        if (Math.abs(a.y - b.y) > 0.5) continue; // 水平セグメントのみジャンプする
+        const y = a.y;
+        const x1 = Math.min(a.x, b.x);
+        const x2 = Math.max(a.x, b.x);
+        for (const other of all) {
+          if (other.e.id === me.e.id || other.netKey === me.netKey) continue;
+          for (let j = 0; j + 1 < other.pts.length; j++) {
+            const c = other.pts[j];
+            const d2 = other.pts[j + 1];
+            if (Math.abs(c.x - d2.x) > 0.5) continue; // 相手は垂直セグメント
+            const x = c.x;
+            const yl = Math.min(c.y, d2.y);
+            const yh = Math.max(c.y, d2.y);
+            // 端点近傍(T 字接続)は除外し、内部で交差する場合のみ
+            if (x > x1 + HOP_R && x < x2 - HOP_R && y > yl + 3 && y < yh - 3) {
+              hops ??= new Map();
+              const list = hops.get(i);
+              if (list) list.push(x);
+              else hops.set(i, [x]);
+            }
+          }
+        }
+      }
+      if (hops) hopsByEdge.set(me.e.id, hops);
     }
   }
 
@@ -828,9 +899,14 @@ export const DiagramContents = ({
           const pointsAttr = pts.map((p) => `${p.x},${p.y}`).join(' ');
           return (
             <g key={edge.id}>
-              <polyline points={pointsAttr} fill="none" stroke={color} strokeWidth={width}>
+              <path
+                d={pathWithHops(pts, hopsByEdge.get(edge.id) ?? new Map())}
+                fill="none"
+                stroke={color}
+                strokeWidth={width}
+              >
                 <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
-              </polyline>
+              </path>
               {edge.bitWidth > 1 && !edge.stub && (
                 <>
                   <BusMark pts={pts} color={color} {...busMarkPropsFor(pts)} />
@@ -917,9 +993,14 @@ export const DiagramContents = ({
           const pointsAttr = points.map((p) => `${p.x},${p.y}`).join(' ');
           return (
             <g key={`${edge.id}:${i}`}>
-              <polyline points={pointsAttr} fill="none" stroke={color} strokeWidth={width}>
+              <path
+                d={pathWithHops(points, (i === 0 ? hopsByEdge.get(edge.id) : undefined) ?? new Map())}
+                fill="none"
+                stroke={color}
+                strokeWidth={width}
+              >
                 <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
-              </polyline>
+              </path>
               {onEdgeClick && (
                 // クリック判定用の透明な太線
                 <polyline
@@ -1226,6 +1307,7 @@ export const SchematicView = ({
         const port = node.ports.find((p) => p.name === ref.port);
         return port ? { x: node.x + port.x, y: node.y + port.y } : null;
       }
+      if (node.hidden) return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
       return node.kind === 'modulePortIn'
         ? { x: node.x + node.width, y: node.y + node.height / 2 }
         : { x: node.x, y: node.y + node.height / 2 };

@@ -156,6 +156,8 @@ export const layoutModule = async (
   positions?: Record<string, { x: number; y: number }>,
   symbolCtx: SymbolContext = createSymbolContext(),
   expand?: ExpandOptions,
+  /** 展開コンテナへの埋め込み用レイアウト(境界ノードを点アンカーにする) */
+  forEmbed = false,
 ): Promise<LaidOutDiagram> => {
   const elk = new ELK();
   // セル名に ':' 等が含まれても安全に引けるよう、ID → メタ情報の対応を持つ
@@ -182,10 +184,13 @@ export const layoutModule = async (
       }
       childDiagrams.set(
         cell.name,
-        await layoutModule(childModule, childPositions, {
-          ...symbolCtx,
-          overrides: childOverrides,
-        }),
+        await layoutModule(
+          childModule,
+          childPositions,
+          { ...symbolCtx, overrides: childOverrides },
+          undefined,
+          true,
+        ),
       );
     }
   }
@@ -292,7 +297,9 @@ export const layoutModule = async (
   }
 
   for (const port of module.ports) {
-    const width = Math.max(30, port.name.length * CHAR_W + 16);
+    // 埋め込み用レイアウトでは矢羽を描かないため、場所を取らない点アンカーにする
+    const width = forEmbed ? 1 : Math.max(30, port.name.length * CHAR_W + 16);
+    const height = forEmbed ? 1 : 22;
     nodeMetaById.set(boundaryId(port.name), {
       kind: 'boundary',
       key: styleKeyOfModulePort(port.name),
@@ -303,7 +310,7 @@ export const layoutModule = async (
     children.push({
       id: boundaryId(port.name),
       width,
-      height: 22,
+      height,
       ports: [
         {
           id: `${boundaryId(port.name)}:pin`,
@@ -400,10 +407,11 @@ export const layoutModule = async (
     for (const p of container.ports) {
       const bnode = cd.nodes.find((n) => n.key === styleKeyOfModulePort(p.name));
       if (!bnode) continue;
-      const pin =
-        bnode.kind === 'modulePortIn'
-          ? { x: bnode.x + bnode.width + ox, y: bnode.y + bnode.height / 2 + oy }
-          : { x: bnode.x + ox, y: bnode.y + bnode.height / 2 + oy };
+      // アンカーは 1x1 の点なので中心へつなぐ
+      const pin = {
+        x: bnode.x + bnode.width / 2 + ox,
+        y: bnode.y + bnode.height / 2 + oy,
+      };
       const portAbs = { x: container.x + p.x, y: container.y + p.y };
       laidOutEdges.push({
         id: `${container.name}/stub:${p.name}`,
