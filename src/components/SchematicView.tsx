@@ -125,6 +125,7 @@ const LeaderLine = ({ from, to }: { from: Point; to: Point }) => (
     stroke="#999"
     strokeWidth={0.8}
     strokeDasharray="3 2"
+    pointerEvents="none"
   />
 );
 
@@ -283,6 +284,7 @@ const BusMark = ({
         y2={p.y + sy * L}
         stroke={color}
         strokeWidth={1.3}
+        pointerEvents="none"
       />
       {onPointerDown && (
         <circle
@@ -838,59 +840,6 @@ export const DiagramContents = ({
             ? wpDrag.points
             : (styles?.netRoutes?.[netKey]?.[routeKey] ?? null);
 
-        // バス斜線マークの表示パラメータとハンドラ
-        const busMarkPropsFor = (displayedPts: Point[]) => {
-          const stored = styles?.netBusMarks?.[netKey]?.[routeKey];
-          const d =
-            busMarkDrag && busMarkDrag.netKey === netKey && busMarkDrag.routeKey === routeKey
-              ? busMarkDrag.d
-              : stored?.d;
-          return {
-            d,
-            flip: stored?.flip,
-            onPointerDown: onBusMarkPointerDown
-              ? (e: React.PointerEvent<SVGElement>) => onBusMarkPointerDown(edge, displayedPts, e)
-              : undefined,
-            onDoubleClick: onBusMarkDoubleClick ? () => onBusMarkDoubleClick(edge) : undefined,
-          };
-        };
-
-        // ビット幅数字(オフセット + ドラッグハンドラ付き)
-        const widthLabelAt = (base: Point) => {
-          const dragging =
-            !!widthLabelDrag &&
-            widthLabelDrag.netKey === netKey &&
-            widthLabelDrag.routeKey === routeKey;
-          const off = dragging
-            ? widthLabelDrag!
-            : (styles?.netWidthLabelOffsets?.[netKey]?.[routeKey] ?? { x: 0, y: 0 });
-          return (
-            <>
-            {dragging && (
-              <LeaderLine
-                from={{ x: base.x + 6 + off.x, y: base.y - 8 + off.y }}
-                to={base}
-              />
-            )}
-            <text
-              x={base.x + 6 + off.x}
-              y={base.y - 8 + off.y}
-              fontSize={8}
-              fill={color}
-              style={onWidthLabelPointerDown ? { cursor: 'move' } : undefined}
-              onPointerDown={
-                onWidthLabelPointerDown ? (e) => onWidthLabelPointerDown(edge, e) : undefined
-              }
-              onDoubleClick={
-                onWidthLabelDoubleClick ? () => onWidthLabelDoubleClick(edge) : undefined
-              }
-            >
-              {edge.bitWidth}
-            </text>
-            </>
-          );
-        };
-
         if (custom && custom.length > 0) {
           const a = endpointAbs(edge.from);
           const b = endpointAbs(edge.to);
@@ -907,12 +856,6 @@ export const DiagramContents = ({
               >
                 <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
               </path>
-              {edge.bitWidth > 1 && !edge.stub && (
-                <>
-                  <BusMark pts={pts} color={color} {...busMarkPropsFor(pts)} />
-                  {widthLabelAt(pts[0])}
-                </>
-              )}
               {onEdgeClick && (
                 <polyline
                   points={pointsAttr}
@@ -931,29 +874,6 @@ export const DiagramContents = ({
                   }
                 />
               )}
-              {selected &&
-                custom.map((p, i) => (
-                  <circle
-                    key={i}
-                    cx={p.x}
-                    cy={p.y}
-                    r={3.5}
-                    fill="#fff"
-                    stroke={SELECT_COLOR}
-                    strokeWidth={1.5}
-                    style={{ cursor: 'move' }}
-                    onPointerDown={
-                      onWaypointPointerDown
-                        ? (e) => onWaypointPointerDown(edge, i, custom, e)
-                        : undefined
-                    }
-                    onDoubleClick={
-                      onWaypointDoubleClick
-                        ? () => onWaypointDoubleClick(edge, i, custom)
-                        : undefined
-                    }
-                  />
-                ))}
             </g>
           );
         }
@@ -1020,18 +940,114 @@ export const DiagramContents = ({
                   }
                 />
               )}
-              {edge.bitWidth > 1 && !edge.stub && i === 0 && (
-                <>
-                  <BusMark pts={points} color={color} {...busMarkPropsFor(points)} />
-                  {widthLabelAt(points[0])}
-                </>
-              )}
             </g>
           );
         });
       })}
+      {/* 斜線マーク・幅ラベル・ウェイポイントハンドルは全エッジのヒット線より
+          前面に描き、選択中エッジへの操作が他エッジに奪われないようにする */}
+      {diagram.edges.map((edge) => {
+        if (dragPos && (inDrag(edge.from.nodeKey) || inDrag(edge.to.nodeKey))) return null;
+        const netKey = edgeStyleKey(edge);
+        const routeKey = edgeRouteKey(edge);
+        const selected = selection?.kind === 'net' && selection.key === netKey;
+        const color = selected ? SELECT_COLOR : (styles?.netColors?.[netKey] ?? DEFAULT_EDGE_COLOR);
+        const custom =
+          wpDrag && wpDrag.netKey === netKey && wpDrag.routeKey === routeKey
+            ? wpDrag.points
+            : (styles?.netRoutes?.[netKey]?.[routeKey] ?? null);
+        const pts = displayedPts(edge);
+        if (!pts) return null;
+
+        const storedMark = styles?.netBusMarks?.[netKey]?.[routeKey];
+        const markD =
+          busMarkDrag && busMarkDrag.netKey === netKey && busMarkDrag.routeKey === routeKey
+            ? busMarkDrag.d
+            : storedMark?.d;
+        const labelDragging =
+          !!widthLabelDrag &&
+          widthLabelDrag.netKey === netKey &&
+          widthLabelDrag.routeKey === routeKey;
+        const labelOff = labelDragging
+          ? widthLabelDrag!
+          : (styles?.netWidthLabelOffsets?.[netKey]?.[routeKey] ?? { x: 0, y: 0 });
+        const base = pts[0];
+
+        return (
+          <g key={`marks:${edge.id}`}>
+            {edge.bitWidth > 1 && !edge.stub && (
+              <>
+                <BusMark
+                  pts={pts}
+                  color={color}
+                  d={markD}
+                  flip={storedMark?.flip}
+                  onPointerDown={
+                    onBusMarkPointerDown
+                      ? (e) => onBusMarkPointerDown(edge, pts, e)
+                      : undefined
+                  }
+                  onDoubleClick={
+                    onBusMarkDoubleClick ? () => onBusMarkDoubleClick(edge) : undefined
+                  }
+                />
+                {labelDragging && (
+                  <LeaderLine
+                    from={{ x: base.x + 6 + labelOff.x, y: base.y - 8 + labelOff.y }}
+                    to={base}
+                  />
+                )}
+                <text
+                  x={base.x + 6 + labelOff.x}
+                  y={base.y - 8 + labelOff.y}
+                  fontSize={8}
+                  fill={color}
+                  style={onWidthLabelPointerDown ? { cursor: 'move' } : undefined}
+                  onPointerDown={
+                    onWidthLabelPointerDown ? (e) => onWidthLabelPointerDown(edge, e) : undefined
+                  }
+                  onDoubleClick={
+                    onWidthLabelDoubleClick ? () => onWidthLabelDoubleClick(edge) : undefined
+                  }
+                >
+                  {edge.bitWidth}
+                </text>
+              </>
+            )}
+            {selected &&
+              custom &&
+              custom.map((p, i) => (
+                <circle
+                  key={i}
+                  cx={p.x}
+                  cy={p.y}
+                  r={3.5}
+                  fill="#fff"
+                  stroke={SELECT_COLOR}
+                  strokeWidth={1.5}
+                  style={{ cursor: 'move' }}
+                  onPointerDown={
+                    onWaypointPointerDown
+                      ? (e) => onWaypointPointerDown(edge, i, custom, e)
+                      : undefined
+                  }
+                  onDoubleClick={
+                    onWaypointDoubleClick ? () => onWaypointDoubleClick(edge, i, custom) : undefined
+                  }
+                />
+              ))}
+          </g>
+        );
+      })}
       {junctionDots.map((d, i) => (
-        <circle key={`junction:${i}`} cx={d.x} cy={d.y} r={2.4} fill={d.color} />
+        <circle
+          key={`junction:${i}`}
+          cx={d.x}
+          cy={d.y}
+          r={2.4}
+          fill={d.color}
+          pointerEvents="none"
+        />
       ))}
       {wpDrag?.guides?.map((g, i) => (
         <line
@@ -1043,6 +1059,7 @@ export const DiagramContents = ({
           stroke="#4a90d9"
           strokeWidth={0.8}
           strokeDasharray="4 3"
+          pointerEvents="none"
         />
       ))}
       {diagram.nodes.filter((n) => !n.expanded && !n.hidden).map((node) => renderNode(node))}
