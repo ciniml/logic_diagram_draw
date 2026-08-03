@@ -9,7 +9,7 @@ import {
   type GridSettings,
   type Selection,
 } from './components/SchematicView';
-import { sampleCounterJson } from './samples/counter';
+import { SAMPLES, sampleContent } from './samples/index';
 import {
   emptyStyleDoc,
   getModuleGroups,
@@ -113,12 +113,19 @@ export default function App() {
     }
   }, [loadNetlist]);
 
-  // ?sample 付き URL でサンプルを自動読込(動作確認・デモ用)
+  const loadSample = useCallback(
+    (id: string) => {
+      const sample = sampleContent(id);
+      if (sample) void loadNetlist(sample.content, sample.fileName);
+    },
+    [loadNetlist],
+  );
+
+  // ?sample(=ID 省略時は counter)付き URL でサンプルを自動読込(動作確認・デモ用)
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).has('sample')) {
-      void loadNetlist(sampleCounterJson, 'counter.json');
-    }
-  }, [loadNetlist]);
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('sample')) loadSample(params.get('sample') || 'counter');
+  }, [loadSample]);
 
   const symbolCtx = useMemo(() => {
     const overrides: Record<string, string> = {};
@@ -533,7 +540,22 @@ export default function App() {
         <strong>logic_diagram_draw</strong>
         <button onClick={openNetlist}>ネットリストを開く</button>
         <button onClick={openHdl}>HDL を開く</button>
-        <button onClick={() => loadNetlist(sampleCounterJson, 'counter.json')}>サンプル読込</button>
+        <select
+          value=""
+          onChange={(e) => {
+            loadSample(e.target.value);
+            e.target.value = '';
+          }}
+        >
+          <option value="" disabled>
+            サンプル読込…
+          </option>
+          {SAMPLES.map((sample) => (
+            <option key={sample.id} value={sample.id}>
+              {sample.label}
+            </option>
+          ))}
+        </select>
         {moduleNames.length > 0 && (
           <select value={moduleName} onChange={(e) => setModulePath([e.target.value])}>
             {moduleNames.map((name) => (

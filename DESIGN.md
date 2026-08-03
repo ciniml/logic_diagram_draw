@@ -182,6 +182,6 @@ Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ�
 
 - `npm run dev` — 開発サーバ
 - `npm run build` — 型チェック + 本番ビルド
-- 動作確認: ツールバーの「サンプル読込」で 4bit カウンタを表示。
+- 動作確認: ツールバーの「サンプル読込…」プルダウンから counter / alu_top / gates / counter_v2 を表示(?sample=<ID> でも可)。
   `samples/` にファイルとしてのサンプル(counter.json / alu_top.json)もあり、
   「ネットリストを開く」から読み込める
