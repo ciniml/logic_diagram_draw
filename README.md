@@ -2,7 +2,7 @@
 
 論理回路のブロック図・回路図を描くための Web ブラウザ上のドロー系ツール。
 
-**デモ: https://ciniml.github.io/logic_diagram_draw/?sample=counter**
+**デモ: https://www.fugafuga.org/logic_diagram_draw/?sample=counter**
 
 draw.io のようにすべてを手で描くのではなく、SystemVerilog / Veryl から生成した
 ネットリストを読み込んで回路図を自動生成し、配置などのスタイル情報だけを
