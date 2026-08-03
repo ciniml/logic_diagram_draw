@@ -409,6 +409,8 @@ export const DiagramContents = ({
           </g>
         );
       })}
+      {/* 展開コンテナは内部配線より背面に描く */}
+      {diagram.nodes.filter((n) => n.expanded).map((node) => renderNode(node))}
       {diagram.edges.map((edge) => {
         const netKey = edgeStyleKey(edge);
         const routeKey = edgeRouteKey(edge);
@@ -556,58 +558,48 @@ export const DiagramContents = ({
           strokeDasharray="4 3"
         />
       ))}
-      {diagram.nodes.map((node) => {
-        const off = dragOffset(node.key);
-        const pos = { x: node.x + off.x, y: node.y + off.y };
-        const selected = selection?.kind === 'node' && selection.keys.includes(node.key);
-        const fill = styles?.nodeColors?.[node.key];
-        const label = styles?.nodeLabels?.[node.key];
-        const labelOffset =
-          labelDrag?.key === node.key
-            ? { x: labelDrag.x, y: labelDrag.y }
-            : (styles?.nodeLabelOffsets?.[node.key] ?? { x: 0, y: 0 });
-        const labelHandlers: LabelHandlers | undefined = onLabelPointerDown
-          ? {
-              onPointerDown: (e) => onLabelPointerDown(node, e),
-              onDoubleClick: onLabelDoubleClick ? () => onLabelDoubleClick(node) : undefined,
-              style: { cursor: 'move' },
-            }
-          : undefined;
-        const interactive = !node.inner;
-        const bodyProps = {
-          node,
-          fill,
-          label,
-          labelOffset,
-          selected,
-          labelHandlers: interactive ? labelHandlers : undefined,
-        };
-        return (
-          <g
-            key={node.id}
-            transform={`translate(${pos.x}, ${pos.y})`}
-            style={interactive && onNodePointerDown ? { cursor: 'move' } : undefined}
-            onPointerDown={
-              interactive && onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined
-            }
-            onDoubleClick={
-              interactive && onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined
-            }
-          >
-            {node.kind !== 'cell' ? (
-              <ModulePortBody {...bodyProps} />
-            ) : node.expanded ? (
-              <ContainerBody {...bodyProps} />
-            ) : node.symbol ? (
-              <SymbolBody {...bodyProps} />
-            ) : (
-              <CellBody {...bodyProps} />
-            )}
-          </g>
-        );
-      })}
+      {diagram.nodes.filter((n) => !n.expanded).map((node) => renderNode(node))}
     </>
   );
+
+  function renderNode(node: LaidOutNode) {
+    const off = dragOffset(node.key);
+    const pos = { x: node.x + off.x, y: node.y + off.y };
+    const selected = selection?.kind === 'node' && selection.keys.includes(node.key);
+    const fill = styles?.nodeColors?.[node.key];
+    const label = styles?.nodeLabels?.[node.key];
+    const labelOffset =
+      labelDrag?.key === node.key
+        ? { x: labelDrag.x, y: labelDrag.y }
+        : (styles?.nodeLabelOffsets?.[node.key] ?? { x: 0, y: 0 });
+    const labelHandlers: LabelHandlers | undefined = onLabelPointerDown
+      ? {
+          onPointerDown: (e) => onLabelPointerDown(node, e),
+          onDoubleClick: onLabelDoubleClick ? () => onLabelDoubleClick(node) : undefined,
+          style: { cursor: 'move' },
+        }
+      : undefined;
+    const bodyProps = { node, fill, label, labelOffset, selected, labelHandlers };
+    return (
+      <g
+        key={node.id}
+        transform={`translate(${pos.x}, ${pos.y})`}
+        style={onNodePointerDown ? { cursor: 'move' } : undefined}
+        onPointerDown={onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined}
+        onDoubleClick={onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined}
+      >
+        {node.kind !== 'cell' ? (
+          <ModulePortBody {...bodyProps} />
+        ) : node.expanded ? (
+          <ContainerBody {...bodyProps} />
+        ) : node.symbol ? (
+          <SymbolBody {...bodyProps} />
+        ) : (
+          <CellBody {...bodyProps} />
+        )}
+      </g>
+    );
+  }
 };
 
 /** 点 p から線分 ab への距離 */

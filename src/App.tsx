@@ -270,15 +270,25 @@ export default function App() {
       if (!diagram || !module) return;
       // 全ノードの座標に加え、改名復旧用のヒント(種別 + 接続ネット名)も記録する
       const hints = computeCellHints(module);
+      // 展開コンテナの内部ノード(key = "親/子")はコンテナ相対座標で保存する
+      const containerPos = new Map(
+        diagram.nodes.filter((n) => n.expanded).map((n) => [n.key, { x: n.x, y: n.y }]),
+      );
+      const toStored = (key: string, x: number, y: number) => {
+        const slash = key.indexOf('/');
+        if (slash < 0) return { x, y };
+        const parent = containerPos.get(key.slice(0, slash));
+        return parent ? { x: x - parent.x, y: y - parent.y } : { x, y };
+      };
       setStyleDoc((prev) => {
         const prevNodes = getModuleNodes(prev, moduleName) ?? {};
         const nodes = Object.fromEntries(
           diagram.nodes.map((n) => [
             n.key,
-            { ...prevNodes[n.key], x: n.x, y: n.y, hint: hints.get(n.key) },
+            { ...prevNodes[n.key], ...toStored(n.key, n.x, n.y), hint: hints.get(n.key) },
           ]),
         );
-        for (const m of moves) nodes[m.key] = { ...nodes[m.key], x: m.x, y: m.y };
+        for (const m of moves) nodes[m.key] = { ...nodes[m.key], ...toStored(m.key, m.x, m.y) };
         return withModuleNodes(prev, moduleName, nodes);
       });
     },

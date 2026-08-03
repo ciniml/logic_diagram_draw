@@ -2,8 +2,11 @@
  * elkjs による自動レイアウト。
  * 中立ネットリストモデルのモジュール 1 つを、描画用のジオメトリへ変換する。
  *
- * 展開表示(expandedKeys)を指定すると、下位モジュールのセルをコンテナ化して
- * 内部のセル・配線を ELK の階層レイアウト(INCLUDE_CHILDREN)で図中に展開する。
+ * 展開表示(expandedKeys)は、子モジュールを本関数の再帰呼び出しで独立に
+ * レイアウトし(interactive 戦略もトップレベルと同様に効く)、その結果を
+ * 固定サイズのコンテナとして親レイアウトへ埋め込む方式で実現する。
+ * コンテナの境界ポートは子図の境界矢羽ノードの位置から決め、
+ * ポート ↔ 矢羽はスタブ配線で接続する。
  */
 
 // メインエントリ('elkjs')は Node 用 web-worker を require するため、ブラウザ同梱版を使う
@@ -31,7 +34,7 @@ export interface LaidOutNode {
   id: string;
   /**
    * スタイル文書のキー。セル: インスタンス名、境界ポート: "port:<名前>"、
-   * 展開表示の内部ノード: "<インスタンス名>/<内部セル名>"
+   * 展開表示の内部ノード: "<インスタンス名>/<内部キー>"
    */
   key: string;
   kind: 'cell' | 'modulePortIn' | 'modulePortOut';
@@ -43,7 +46,7 @@ export interface LaidOutNode {
   symbol?: SymbolDef;
   /** 展開表示のコンテナ(内部を図中に展開している) */
   expanded?: boolean;
-  /** 展開されたコンテナの内部ノード(表示専用) */
+  /** 展開されたコンテナの内部ノード */
   inner?: boolean;
   /** 箱の中央ラベル */
   label: string;
@@ -93,6 +96,17 @@ export interface ExpandOptions {
 
 const PORT_PITCH = 16;
 const CHAR_W = 7.5;
+/** コンテナ上部のタイトル帯の高さ */
+const CONTAINER_HEADER = 16;
+
+/** 保存座標を尊重する ELK interactive 戦略一式 */
+const INTERACTIVE_OPTS = {
+  'elk.layered.cycleBreaking.strategy': 'INTERACTIVE',
+  'elk.layered.layering.strategy': 'INTERACTIVE',
+  'elk.layered.crossingMinimization.strategy': 'INTERACTIVE',
+  'elk.layered.nodePlacement.strategy': 'INTERACTIVE',
+  'elk.separateConnectedComponents': 'false',
+} as const;
 
 const nodeId = (cell: string) => `c:${cell}`;
 const boundaryId = (port: string) => `p:${port}`;
@@ -106,13 +120,6 @@ const endpointRef = (ep: Endpoint): { node: string; port: string } =>
 export const styleKeyOfCell = (cellName: string) => cellName;
 export const styleKeyOfModulePort = (portName: string) => `port:${portName}`;
 
-interface EdgeMeta {
-  bits: BitId[];
-  netName?: string;
-  from: EdgeNodeRef;
-  to: EdgeNodeRef;
-}
-
 interface NodeMeta {
   kind: 'cell' | 'boundary' | 'container';
   key: string;
@@ -121,12 +128,19 @@ interface NodeMeta {
   symbol?: SymbolDef;
   label: string;
   portDirection?: 'input' | 'output' | 'inout' | 'unknown';
-  inner?: boolean;
+}
+
+interface EdgeMeta {
+  bits: BitId[];
+  netName?: string;
+  from: EdgeNodeRef;
+  to: EdgeNodeRef;
 }
 
 /**
  * @param positions スタイル文書に保存されたノード座標(キー: styleKeyOf*)。
  *   指定があると ELK の interactive モードで既存配置を尊重したレイアウトになる。
+ *   展開コンテナの内部ノード("親/子" キー)はコンテナ相対座標。
  * @param expand 階層展開の指定(省略時は展開なし)
  */
 export const layoutModule = async (
@@ -141,19 +155,43 @@ export const layoutModule = async (
   const nodeMetaById = new Map<string, NodeMeta>();
   const edgeMetaById = new Map<string, EdgeMeta>();
 
-  /** シンボル or 箱の ElkNode を作る(トップレベル・展開内部で共用) */
-  const buildPlainCell = (
-    cell: Cell,
-    ids: { node: string; port: (portName: string) => string },
-    styleKey: string,
-  ): ElkNode => {
+  // 展開セルの子図を再帰レイアウトで先に計算する
+  const childDiagrams = new Map<string, LaidOutDiagram>();
+  if (expand) {
+    for (const cell of module.cells) {
+      const key = styleKeyOfCell(cell.name);
+      if (!expand.expandedKeys.has(key)) continue;
+      const childModule = expand.modules[cell.type];
+      if (!childModule) continue;
+      const prefix = `${key}/`;
+      const childPositions: Record<string, { x: number; y: number }> = {};
+      for (const [k, v] of Object.entries(positions ?? {})) {
+        if (k.startsWith(prefix) && v.x !== undefined) childPositions[k.slice(prefix.length)] = v;
+      }
+      const childOverrides: Record<string, string> = {};
+      for (const [k, v] of Object.entries(symbolCtx.overrides ?? {})) {
+        if (k.startsWith(prefix)) childOverrides[k.slice(prefix.length)] = v;
+      }
+      childDiagrams.set(
+        cell.name,
+        await layoutModule(childModule, childPositions, {
+          ...symbolCtx,
+          overrides: childOverrides,
+        }),
+      );
+    }
+  }
+
+  /** シンボル or 箱の ElkNode を作る */
+  const buildPlainCell = (cell: Cell): ElkNode => {
+    const styleKey = styleKeyOfCell(cell.name);
     const symbolDef = resolveSymbolFor(
       symbolCtx,
       styleKey,
       cell.type,
       cell.ports.map((p) => p.name),
     );
-    nodeMetaById.set(ids.node, {
+    nodeMetaById.set(nodeId(cell.name), {
       kind: 'cell',
       key: styleKey,
       name: cell.name,
@@ -165,12 +203,12 @@ export const layoutModule = async (
     if (symbolDef) {
       // シンボルあり: サイズ・ピン座標をシンボル定義に固定する
       const ports: ElkPort[] = symbolDef.pins.map((pin) => {
-        const id = ids.port(pin.name);
+        const id = portId(cell.name, pin.name);
         portNameById.set(id, pin.name);
         return { id, x: pin.x - 1, y: pin.y - 1, width: 2, height: 2 };
       });
       return {
-        id: ids.node,
+        id: nodeId(cell.name),
         width: symbolDef.width,
         height: symbolDef.height,
         ports,
@@ -188,39 +226,6 @@ export const layoutModule = async (
     );
     const height = Math.max(40, Math.max(inputs.length, outputs.length) * PORT_PITCH + 16);
     const ports: ElkPort[] = cell.ports.map((p) => {
-      const id = ids.port(p.name);
-      portNameById.set(id, p.name);
-      return {
-        id,
-        width: 2,
-        height: 2,
-        layoutOptions: { 'elk.port.side': p.direction === 'output' ? 'EAST' : 'WEST' },
-      };
-    });
-    return {
-      id: ids.node,
-      width,
-      height,
-      ports,
-      layoutOptions: { 'elk.portConstraints': 'FIXED_SIDE' },
-    };
-  };
-
-  /** 展開表示: 下位モジュールの中身を持つコンテナ ElkNode を作る */
-  const buildExpandedCell = (cell: Cell, childModule: Module): ElkNode => {
-    const containerKey = styleKeyOfCell(cell.name);
-    const innerNodeId = (inner: string) => `c:${cell.name}/${inner}`;
-    const innerPortId = (inner: string, port: string) => `c:${cell.name}/${inner}:${port}`;
-
-    nodeMetaById.set(nodeId(cell.name), {
-      kind: 'container',
-      key: containerKey,
-      name: cell.name,
-      cellType: cell.type,
-      label: cell.type,
-    });
-
-    const ports: ElkPort[] = cell.ports.map((p) => {
       const id = portId(cell.name, p.name);
       portNameById.set(id, p.name);
       return {
@@ -230,56 +235,49 @@ export const layoutModule = async (
         layoutOptions: { 'elk.port.side': p.direction === 'output' ? 'EAST' : 'WEST' },
       };
     });
-
-    const children = childModule.cells.map((inner) =>
-      buildPlainCell(
-        inner,
-        { node: innerNodeId(inner.name), port: (p) => innerPortId(inner.name, p) },
-        `${containerKey}/${inner.name}`,
-      ),
-    );
-    for (const inner of childModule.cells) {
-      const meta = nodeMetaById.get(innerNodeId(inner.name))!;
-      meta.inner = true;
-    }
-
-    const innerEdges: ElkExtendedEdge[] = extractEdges(childModule).map((e) => {
-      const id = `${cell.name}/${e.id}`;
-      const epPort = (ep: Endpoint) =>
-        ep.cell !== undefined ? innerPortId(ep.cell, ep.port) : portId(cell.name, ep.port);
-      const epRef = (ep: Endpoint): EdgeNodeRef =>
-        ep.cell !== undefined
-          ? { nodeKey: `${containerKey}/${ep.cell}`, port: ep.port }
-          : { nodeKey: containerKey, port: ep.port };
-      edgeMetaById.set(id, {
-        bits: e.bits,
-        // 親モジュールのネット名と衝突しないようインスタンス名を前置する
-        netName: e.netName !== undefined ? `${cell.name}/${e.netName}` : undefined,
-        from: epRef(e.from),
-        to: epRef(e.to),
-      });
-      return { id, sources: [epPort(e.from)], targets: [epPort(e.to)] };
-    });
-
     return {
       id: nodeId(cell.name),
+      width,
+      height,
       ports,
-      children,
-      edges: innerEdges,
-      layoutOptions: {
-        'elk.portConstraints': 'FIXED_SIDE',
-        'elk.padding': '[top=30,left=14,bottom=14,right=14]',
-      },
+      layoutOptions: { 'elk.portConstraints': 'FIXED_SIDE' },
+    };
+  };
+
+  /** 展開コンテナの ElkNode(固定サイズ + FIXED_POS ポート)を作る */
+  const buildContainerCell = (cell: Cell, cd: LaidOutDiagram): ElkNode => {
+    const width = cd.width;
+    const height = cd.height + CONTAINER_HEADER;
+    nodeMetaById.set(nodeId(cell.name), {
+      kind: 'container',
+      key: styleKeyOfCell(cell.name),
+      name: cell.name,
+      cellType: cell.type,
+      label: cell.type,
+    });
+    const ports: ElkPort[] = cell.ports.map((p) => {
+      const id = portId(cell.name, p.name);
+      portNameById.set(id, p.name);
+      // 子図の境界矢羽ノードの高さに合わせてポートを置く
+      const bnode = cd.nodes.find((n) => n.key === styleKeyOfModulePort(p.name));
+      const py = bnode ? bnode.y + bnode.height / 2 + CONTAINER_HEADER : height / 2;
+      const px = p.direction === 'output' ? width : 0;
+      return { id, x: px - 1, y: py - 1, width: 2, height: 2 };
+    });
+    return {
+      id: nodeId(cell.name),
+      width,
+      height,
+      ports,
+      layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
     };
   };
 
   const children: ElkNode[] = [];
   for (const cell of module.cells) {
     const key = styleKeyOfCell(cell.name);
-    const childModule = expand?.expandedKeys.has(key) ? expand.modules[cell.type] : undefined;
-    const node = childModule
-      ? buildExpandedCell(cell, childModule)
-      : buildPlainCell(cell, { node: nodeId(cell.name), port: (p) => portId(cell.name, p) }, key);
+    const cd = childDiagrams.get(cell.name);
+    const node = cd ? buildContainerCell(cell, cd) : buildPlainCell(cell);
     children.push({ ...node, ...(positions?.[key] ?? {}) });
   }
 
@@ -334,21 +332,12 @@ export const layoutModule = async (
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
       'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
       'elk.spacing.nodeNode': '25',
       'elk.layered.spacing.nodeNodeBetweenLayers': '45',
       'elk.spacing.edgeNode': '12',
       'elk.spacing.edgeEdge': '8',
       'elk.padding': '[top=20,left=20,bottom=20,right=20]',
-      ...(hasPositions
-        ? {
-            'elk.layered.cycleBreaking.strategy': 'INTERACTIVE',
-            'elk.layered.layering.strategy': 'INTERACTIVE',
-            'elk.layered.crossingMinimization.strategy': 'INTERACTIVE',
-            'elk.layered.nodePlacement.strategy': 'INTERACTIVE',
-            'elk.separateConnectedComponents': 'false',
-          }
-        : {}),
+      ...(hasPositions ? INTERACTIVE_OPTS : {}),
     },
     children,
     edges: elkEdges,
@@ -358,32 +347,58 @@ export const layoutModule = async (
 
   const nodes: LaidOutNode[] = [];
   const laidOutEdges: LaidOutEdge[] = [];
+  const cellByName = new Map(module.cells.map((c) => [c.name, c]));
 
-  const convertEdges = (elkNode: ElkNode, ox: number, oy: number) => {
-    for (const e of elkNode.edges ?? []) {
-      const meta = edgeMetaById.get(e.id);
-      if (!meta) continue;
+  /** 子図をコンテナ位置へ埋め込む(キーへ "親/" を前置し、座標を絶対化) */
+  const embedChildDiagram = (container: LaidOutNode) => {
+    const cd = childDiagrams.get(container.name)!;
+    const prefix = `${container.key}/`;
+    const ox = container.x;
+    const oy = container.y + CONTAINER_HEADER;
+    for (const n of cd.nodes) {
+      nodes.push({
+        ...n,
+        id: `${container.id}/${n.id}`,
+        key: `${prefix}${n.key}`,
+        inner: true,
+        x: n.x + ox,
+        y: n.y + oy,
+      });
+    }
+    for (const e of cd.edges) {
       laidOutEdges.push({
-        id: e.id,
-        sections: (e.sections ?? []).map((s) =>
-          [s.startPoint, ...(s.bendPoints ?? []), s.endPoint].map((p) => ({
-            x: p.x + ox,
-            y: p.y + oy,
-          })),
-        ),
-        bitWidth: meta.bits.length,
-        netName: meta.netName,
-        from: meta.from,
-        to: meta.to,
+        ...e,
+        id: `${container.name}/${e.id}`,
+        sections: e.sections.map((pts) => pts.map((p) => ({ x: p.x + ox, y: p.y + oy }))),
+        netName: e.netName !== undefined ? `${container.name}/${e.netName}` : undefined,
+        from: { ...e.from, nodeKey: `${prefix}${e.from.nodeKey}` },
+        to: { ...e.to, nodeKey: `${prefix}${e.to.nodeKey}` },
+      });
+    }
+    // コンテナ境界ポート ↔ 子図の境界矢羽ノードをつなぐスタブ
+    const cell = cellByName.get(container.name);
+    for (const p of container.ports) {
+      const bnode = cd.nodes.find((n) => n.key === styleKeyOfModulePort(p.name));
+      if (!bnode) continue;
+      const pin =
+        bnode.kind === 'modulePortIn'
+          ? { x: bnode.x + bnode.width + ox, y: bnode.y + bnode.height / 2 + oy }
+          : { x: bnode.x + ox, y: bnode.y + bnode.height / 2 + oy };
+      const portAbs = { x: container.x + p.x, y: container.y + p.y };
+      laidOutEdges.push({
+        id: `${container.name}/stub:${p.name}`,
+        sections: [[portAbs, pin]],
+        bitWidth: cell?.ports.find((cp) => cp.name === p.name)?.bits.length ?? 1,
+        netName: undefined,
+        from: { nodeKey: container.key, port: p.name },
+        to: { nodeKey: `${prefix}${styleKeyOfModulePort(p.name)}`, port: null },
       });
     }
   };
 
-  const walk = (n: ElkNode, ox: number, oy: number) => {
+  for (const n of result.children ?? []) {
     const meta = nodeMetaById.get(n.id);
-    if (!meta) return;
-    const x = (n.x ?? 0) + ox;
-    const y = (n.y ?? 0) + oy;
+    if (!meta) continue;
     // ELK のポート座標は矩形の左上なので、中心へ補正して返す
     const ports: LaidOutPort[] = (n.ports ?? []).map((p) => ({
       name: portNameById.get(p.id!) ?? '',
@@ -391,7 +406,7 @@ export const layoutModule = async (
       y: (p.y ?? 0) + (p.height ?? 0) / 2,
       side: (p.x ?? 0) < (n.width ?? 0) / 2 ? ('west' as const) : ('east' as const),
     }));
-    const base = { x, y, width: n.width ?? 0, height: n.height ?? 0, ports };
+    const base = { x: n.x ?? 0, y: n.y ?? 0, width: n.width ?? 0, height: n.height ?? 0, ports };
 
     if (meta.kind === 'boundary') {
       nodes.push({
@@ -403,9 +418,9 @@ export const layoutModule = async (
         label: meta.label,
         ports: [],
       });
-      return;
+      continue;
     }
-    nodes.push({
+    const laidOut: LaidOutNode = {
       ...base,
       id: n.id,
       key: meta.key,
@@ -414,16 +429,24 @@ export const layoutModule = async (
       cellType: meta.cellType,
       symbol: meta.symbol,
       expanded: meta.kind === 'container' || undefined,
-      inner: meta.inner,
       label: meta.label,
-    });
-    // コンテナ内の子・エッジは座標がコンテナ相対なので絶対座標へ直す
-    convertEdges(n, x, y);
-    for (const c of n.children ?? []) walk(c, x, y);
-  };
+    };
+    nodes.push(laidOut);
+    if (meta.kind === 'container') embedChildDiagram(laidOut);
+  }
 
-  convertEdges(result, 0, 0);
-  for (const c of result.children ?? []) walk(c, 0, 0);
+  for (const e of result.edges ?? []) {
+    const meta = edgeMetaById.get(e.id);
+    if (!meta) continue;
+    laidOutEdges.push({
+      id: e.id,
+      sections: (e.sections ?? []).map((s) => [s.startPoint, ...(s.bendPoints ?? []), s.endPoint]),
+      bitWidth: meta.bits.length,
+      netName: meta.netName,
+      from: meta.from,
+      to: meta.to,
+    });
+  }
 
   return {
     width: result.width ?? 0,

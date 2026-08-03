@@ -65,6 +65,15 @@ export const reconcileStyle = (
   const positions: Record<string, { x: number; y: number }> = {};
   const unmatchedStyle: [string, NodeStyle][] = [];
   for (const [key, style] of Object.entries(styleNodes)) {
+    // 展開コンテナの内部ノード(key = "親/子")は、親が存在すればそのまま通す
+    // (孤児判定・改名復旧の対象にはしない)
+    if (key.includes('/')) {
+      const parent = key.slice(0, key.indexOf('/'));
+      if (currentKeys.has(parent) && style.x !== undefined && style.y !== undefined) {
+        positions[key] = { x: style.x, y: style.y };
+      }
+      continue;
+    }
     if (currentKeys.has(key)) {
       if (style.x !== undefined && style.y !== undefined) {
         positions[key] = { x: style.x, y: style.y };
