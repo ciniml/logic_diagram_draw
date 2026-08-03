@@ -3,7 +3,12 @@ import './App.css';
 import { createDefaultGenerators, createDefaultRegistry } from './netlist/registry';
 import type { Netlist } from './netlist/model';
 import { layoutModule, type LaidOutDiagram, type LaidOutNode, type Point } from './layout/layout';
-import { SchematicView, type DiagramStyles, type Selection } from './components/SchematicView';
+import {
+  SchematicView,
+  type DiagramStyles,
+  type GridSettings,
+  type Selection,
+} from './components/SchematicView';
 import { sampleCounterJson } from './samples/counter';
 import {
   emptyStyleDoc,
@@ -55,10 +60,14 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [symbolLibrary, setSymbolLibrary] = useState<SymbolLibraryFile | undefined>(undefined);
   const [symbolEditorOpen, setSymbolEditorOpen] = useState(false);
+  const [grid, setGrid] = useState<GridSettings>({ show: true, snap: true, size: 10 });
   const [notice, setNotice] = useState<string>('');
   const [error, setError] = useState<string>('');
 
   const moduleName = modulePath[modulePath.length - 1] ?? '';
+  /** 単一ノード選択のときだけそのキー */
+  const singleNodeKey =
+    selection?.kind === 'node' && selection.keys.length === 1 ? selection.keys[0] : null;
   const moduleNames = useMemo(() => (netlist ? Object.keys(netlist.modules) : []), [netlist]);
   const baseName = (netlist?.name ?? 'diagram').replace(/[^\w.-]/g, '_');
 
@@ -165,8 +174,8 @@ export default function App() {
   }, [styleDoc, moduleName]);
 
   const selectionColor =
-    selection?.kind === 'node'
-      ? (diagramStyles.nodeColors?.[selection.key] ?? '')
+    singleNodeKey !== null
+      ? (diagramStyles.nodeColors?.[singleNodeKey] ?? '')
       : selection?.kind === 'net'
         ? (diagramStyles.netColors?.[selection.key] ?? '')
         : '';
@@ -174,26 +183,29 @@ export default function App() {
   const setSelectionColor = useCallback(
     (color: string | undefined) => {
       if (!selection) return;
-      setStyleDoc((prev) =>
-        selection.kind === 'node'
-          ? withNodeStyle(prev, moduleName, selection.key, { color })
-          : withNetStyle(prev, moduleName, selection.key, { color }),
-      );
+      setStyleDoc((prev) => {
+        if (selection.kind === 'net') {
+          return withNetStyle(prev, moduleName, selection.key, { color });
+        }
+        let doc = prev;
+        for (const key of selection.keys) doc = withNodeStyle(doc, moduleName, key, { color });
+        return doc;
+      });
     },
     [selection, moduleName],
   );
 
   const selectionLabel =
-    selection?.kind === 'node' ? (diagramStyles.nodeLabels?.[selection.key] ?? '') : '';
+    singleNodeKey !== null ? (diagramStyles.nodeLabels?.[singleNodeKey] ?? '') : '';
 
   const setSelectionLabel = useCallback(
     (label: string) => {
-      if (selection?.kind !== 'node') return;
+      if (singleNodeKey === null) return;
       setStyleDoc((prev) =>
-        withNodeStyle(prev, moduleName, selection.key, { label: label || undefined }),
+        withNodeStyle(prev, moduleName, singleNodeKey, { label: label || undefined }),
       );
     },
-    [selection, moduleName],
+    [singleNodeKey, moduleName],
   );
 
   /** ウェイポイント編集の確定(空配列は経路削除) */
@@ -220,9 +232,9 @@ export default function App() {
     setStyleDoc((prev) => withNetStyle(prev, moduleName, selection.key, { routes: undefined }));
   }, [selection, moduleName]);
 
-  /** ドラッグ確定: 現在の全ノード座標 + 移動先をスタイル文書へ記録 */
-  const onNodeMoved = useCallback(
-    (key: string, x: number, y: number) => {
+  /** 移動・整列の確定: 現在の全ノード座標 + 移動先をスタイル文書へ記録 */
+  const onNodesMoved = useCallback(
+    (moves: { key: string; x: number; y: number }[]) => {
       const module = netlist?.modules[moduleName];
       if (!diagram || !module) return;
       // 全ノードの座標に加え、改名復旧用のヒント(種別 + 接続ネット名)も記録する
@@ -235,11 +247,57 @@ export default function App() {
             { ...prevNodes[n.key], x: n.x, y: n.y, hint: hints.get(n.key) },
           ]),
         );
-        nodes[key] = { ...nodes[key], x, y };
+        for (const m of moves) nodes[m.key] = { ...nodes[m.key], x: m.x, y: m.y };
         return withModuleNodes(prev, moduleName, nodes);
       });
     },
     [diagram, netlist, moduleName],
+  );
+
+  /** 複数選択ノードの整列・等間隔配置 */
+  const alignSelection = useCallback(
+    (op: 'left' | 'right' | 'top' | 'bottom' | 'centerX' | 'centerY' | 'distH' | 'distV') => {
+      if (!diagram || selection?.kind !== 'node' || selection.keys.length < 2) return;
+      const nodes = diagram.nodes.filter((n) => selection.keys.includes(n.key));
+      if (nodes.length < 2) return;
+      let moves: { key: string; x: number; y: number }[] = [];
+      if (op === 'left') {
+        const x = Math.min(...nodes.map((n) => n.x));
+        moves = nodes.map((n) => ({ key: n.key, x, y: n.y }));
+      } else if (op === 'right') {
+        const r = Math.max(...nodes.map((n) => n.x + n.width));
+        moves = nodes.map((n) => ({ key: n.key, x: r - n.width, y: n.y }));
+      } else if (op === 'top') {
+        const y = Math.min(...nodes.map((n) => n.y));
+        moves = nodes.map((n) => ({ key: n.key, x: n.x, y }));
+      } else if (op === 'bottom') {
+        const b = Math.max(...nodes.map((n) => n.y + n.height));
+        moves = nodes.map((n) => ({ key: n.key, x: n.x, y: b - n.height }));
+      } else if (op === 'centerX') {
+        const cx = nodes.reduce((a, n) => a + n.x + n.width / 2, 0) / nodes.length;
+        moves = nodes.map((n) => ({ key: n.key, x: cx - n.width / 2, y: n.y }));
+      } else if (op === 'centerY') {
+        const cy = nodes.reduce((a, n) => a + n.y + n.height / 2, 0) / nodes.length;
+        moves = nodes.map((n) => ({ key: n.key, x: n.x, y: cy - n.height / 2 }));
+      } else if (op === 'distH' || op === 'distV') {
+        if (nodes.length < 3) return;
+        const axis = op === 'distH' ? 'x' : 'y';
+        const size = op === 'distH' ? 'width' : 'height';
+        const sorted = [...nodes].sort(
+          (a, b) => a[axis] + a[size] / 2 - (b[axis] + b[size] / 2),
+        );
+        const first = sorted[0][axis] + sorted[0][size] / 2;
+        const last = sorted[sorted.length - 1][axis] + sorted[sorted.length - 1][size] / 2;
+        const step = (last - first) / (sorted.length - 1);
+        moves = sorted.map((n, i) => ({
+          key: n.key,
+          x: axis === 'x' ? first + step * i - n.width / 2 : n.x,
+          y: axis === 'y' ? first + step * i - n.height / 2 : n.y,
+        }));
+      }
+      onNodesMoved(moves);
+    },
+    [diagram, selection, onNodesMoved],
   );
 
   /** セルのダブルクリックで下位モジュールへ潜る */
@@ -282,27 +340,27 @@ export default function App() {
 
   /** 選択中セルの情報(シンボル割付 UI 用) */
   const selectedCell = useMemo(() => {
-    if (selection?.kind !== 'node') return null;
-    const cell = netlist?.modules[moduleName]?.cells.find((c) => c.name === selection.key);
+    if (singleNodeKey === null) return null;
+    const cell = netlist?.modules[moduleName]?.cells.find((c) => c.name === singleNodeKey);
     if (!cell) return null;
     const portNames = cell.ports.map((p) => p.name);
     const candidates = [...symbolCtx.symbols.values()]
       .filter((def) => pinsMatch(def, portNames))
       .map((def) => def.id);
-    const assigned = getModuleNodes(styleDoc, moduleName)?.[selection.key]?.symbol ?? '';
+    const assigned = getModuleNodes(styleDoc, moduleName)?.[singleNodeKey]?.symbol ?? '';
     return { cell, candidates, assigned };
-  }, [selection, netlist, moduleName, symbolCtx, styleDoc]);
+  }, [singleNodeKey, netlist, moduleName, symbolCtx, styleDoc]);
 
   const setSelectionSymbol = useCallback(
     (symbolId: string) => {
-      if (selection?.kind !== 'node') return;
+      if (singleNodeKey === null) return;
       setStyleDoc((prev) =>
-        withNodeStyle(prev, moduleName, selection.key, {
+        withNodeStyle(prev, moduleName, singleNodeKey, {
           symbol: symbolId === '' ? undefined : symbolId,
         }),
       );
     },
-    [selection, moduleName],
+    [singleNodeKey, moduleName],
   );
 
   const saveStyle = useCallback(() => {
@@ -372,6 +430,33 @@ export default function App() {
             </button>
           </>
         )}
+        <span className="separator" />
+        <label className="grid-control">
+          <input
+            type="checkbox"
+            checked={grid.show}
+            onChange={(e) => setGrid((g) => ({ ...g, show: e.target.checked }))}
+          />
+          グリッド
+        </label>
+        <label className="grid-control">
+          <input
+            type="checkbox"
+            checked={grid.snap}
+            onChange={(e) => setGrid((g) => ({ ...g, snap: e.target.checked }))}
+          />
+          スナップ
+        </label>
+        <select
+          value={grid.size}
+          onChange={(e) => setGrid((g) => ({ ...g, size: Number(e.target.value) }))}
+        >
+          {[5, 10, 20].map((n) => (
+            <option key={n} value={n}>
+              {n}px
+            </option>
+          ))}
+        </select>
         {notice && <span className="notice">{notice}</span>}
         {orphans.length > 0 && (
           <span
@@ -406,7 +491,8 @@ export default function App() {
             styles={diagramStyles}
             selection={selection}
             onSelect={setSelection}
-            onNodeMoved={onNodeMoved}
+            grid={grid}
+            onNodesMoved={onNodesMoved}
             onCellDoubleClick={onCellDoubleClick}
             onRouteChanged={onRouteChanged}
           />
@@ -418,9 +504,35 @@ export default function App() {
         {selection && (
           <aside className="prop-panel">
             <div className="prop-title">
-              {selection.kind === 'node' ? 'ノード' : 'ネット'}: <code>{selection.key}</code>
+              {selection.kind === 'net' ? (
+                <>
+                  ネット: <code>{selection.key}</code>
+                </>
+              ) : selection.keys.length === 1 ? (
+                <>
+                  ノード: <code>{selection.keys[0]}</code>
+                </>
+              ) : (
+                <>ノード {selection.keys.length} 個を選択中</>
+              )}
             </div>
-            {selection.kind === 'node' && (
+            {selection.kind === 'node' && selection.keys.length >= 2 && (
+              <div className="align-grid">
+                <button onClick={() => alignSelection('left')}>左揃え</button>
+                <button onClick={() => alignSelection('centerX')}>左右中央</button>
+                <button onClick={() => alignSelection('right')}>右揃え</button>
+                <button onClick={() => alignSelection('top')}>上揃え</button>
+                <button onClick={() => alignSelection('centerY')}>上下中央</button>
+                <button onClick={() => alignSelection('bottom')}>下揃え</button>
+                <button onClick={() => alignSelection('distH')} disabled={selection.keys.length < 3}>
+                  水平等間隔
+                </button>
+                <button onClick={() => alignSelection('distV')} disabled={selection.keys.length < 3}>
+                  垂直等間隔
+                </button>
+              </div>
+            )}
+            {singleNodeKey !== null && (
               <label className="prop-row">
                 表示名
                 <input

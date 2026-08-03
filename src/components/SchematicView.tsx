@@ -7,7 +7,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { EdgeNodeRef, LaidOutDiagram, LaidOutEdge, LaidOutNode, Point } from '../layout/layout';
 
-export type Selection = { kind: 'node'; key: string } | { kind: 'net'; key: string } | null;
+export type Selection = { kind: 'node'; keys: string[] } | { kind: 'net'; key: string } | null;
 
 /** エッジのスタイルキー(名前付きネットはネット名、無名はエッジ ID) */
 export const edgeStyleKey = (edge: LaidOutEdge): string => edge.netName ?? edge.id;
@@ -247,8 +247,8 @@ export const DiagramContents = ({
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
   selection?: Selection;
-  /** ドラッグ中ノードの一時座標(key → 座標) */
-  dragPos?: { key: string; x: number; y: number } | null;
+  /** ドラッグ中ノード群の一時オフセット */
+  dragPos?: { keys: string[]; dx: number; dy: number } | null;
   /** ドラッグ中ウェイポイントの一時経路 */
   wpDrag?: WaypointDrag | null;
 } & Handlers) => {
@@ -257,11 +257,15 @@ export const DiagramContents = ({
     [diagram.nodes],
   );
 
+  const dragOffset = (key: string): Point =>
+    dragPos && dragPos.keys.includes(key) ? { x: dragPos.dx, y: dragPos.dy } : { x: 0, y: 0 };
+
   /** エッジ端点の絶対座標(ドラッグ中ノードは一時座標で計算) */
   const endpointAbs = (ref: EdgeNodeRef): Point | null => {
     const node = nodeByKey.get(ref.nodeKey);
     if (!node) return null;
-    const pos = dragPos?.key === node.key ? dragPos : node;
+    const off = dragOffset(node.key);
+    const pos = { x: node.x + off.x, y: node.y + off.y };
     if (node.kind === 'cell') {
       const port = node.ports.find((p) => p.name === ref.port);
       return port ? { x: pos.x + port.x, y: pos.y + port.y } : null;
@@ -344,7 +348,10 @@ export const DiagramContents = ({
         }
 
         // ドラッグ中ノードに接続するエッジは、確定までポート間の直線で追従させる
-        if (dragPos && (edge.from.nodeKey === dragPos.key || edge.to.nodeKey === dragPos.key)) {
+        if (
+          dragPos &&
+          (dragPos.keys.includes(edge.from.nodeKey) || dragPos.keys.includes(edge.to.nodeKey))
+        ) {
           const a = endpointAbs(edge.from);
           const b = endpointAbs(edge.to);
           if (!a || !b) return null;
@@ -398,8 +405,9 @@ export const DiagramContents = ({
         });
       })}
       {diagram.nodes.map((node) => {
-        const pos = dragPos?.key === node.key ? dragPos : node;
-        const selected = selection?.kind === 'node' && selection.key === node.key;
+        const off = dragOffset(node.key);
+        const pos = { x: node.x + off.x, y: node.y + off.y };
+        const selected = selection?.kind === 'node' && selection.keys.includes(node.key);
         const fill = styles?.nodeColors?.[node.key];
         const label = styles?.nodeLabels?.[node.key];
         return (
@@ -435,22 +443,30 @@ const distToSegment = (p: Point, a: Point, b: Point): number => {
   return Math.hypot(px, py);
 };
 
+export interface GridSettings {
+  show: boolean;
+  snap: boolean;
+  size: number;
+}
+
 export const SchematicView = ({
   diagram,
   styles,
   selection,
+  grid,
   onSelect,
-  onNodeMoved,
+  onNodesMoved,
   onCellDoubleClick,
   onRouteChanged,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
   selection?: Selection;
+  grid?: GridSettings;
   /** ノード/ネットのクリック選択(null は選択解除) */
   onSelect?: (selection: Selection) => void;
   /** ノードのドラッグ確定時(スタイル文書へ保存する) */
-  onNodeMoved?: (key: string, x: number, y: number) => void;
+  onNodesMoved?: (moves: { key: string; x: number; y: number }[]) => void;
   /** セルのダブルクリック(階層下降に使う) */
   onCellDoubleClick?: (node: LaidOutNode) => void;
   /** ウェイポイント編集の確定(points が空なら経路削除) */
@@ -458,13 +474,15 @@ export const SchematicView = ({
 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, scale: 1 });
-  const [dragPos, setDragPos] = useState<{ key: string; x: number; y: number } | null>(null);
+  const [dragPos, setDragPos] = useState<{ keys: string[]; dx: number; dy: number } | null>(null);
   const [wpDrag, setWpDrag] = useState<WaypointDrag | null>(null);
   const panState = useRef<{ startX: number; startY: number; viewX: number; viewY: number } | null>(
     null,
   );
   const dragState = useRef<{
-    key: string;
+    keys: string[];
+    grabbed: string;
+    shift: boolean;
     startX: number;
     startY: number;
     origX: number;
@@ -481,6 +499,15 @@ export const SchematicView = ({
       };
     },
     [view],
+  );
+
+  const snapValue = useCallback(
+    (v: number): number => (grid?.snap ? Math.round(v / grid.size) * grid.size : v),
+    [grid],
+  );
+  const snapPoint = useCallback(
+    (p: Point): Point => ({ x: snapValue(p.x), y: snapValue(p.y) }),
+    [snapValue],
   );
 
   const onWheel = useCallback((e: React.WheelEvent<SVGSVGElement>) => {
@@ -503,15 +530,22 @@ export const SchematicView = ({
     (node: LaidOutNode, e: React.PointerEvent<SVGGElement>) => {
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
+      // 複数選択に含まれるノードをつかんだ場合は選択全体をまとめて動かす
+      const keys =
+        selection?.kind === 'node' && selection.keys.includes(node.key)
+          ? selection.keys
+          : [node.key];
       dragState.current = {
-        key: node.key,
+        keys,
+        grabbed: node.key,
+        shift: e.shiftKey,
         startX: e.clientX,
         startY: e.clientY,
         origX: node.x,
         origY: node.y,
       };
     },
-    [],
+    [selection],
   );
 
   /** 選択中エッジ上での押下: 最寄りセグメントにウェイポイントを挿入してドラッグ開始 */
@@ -586,7 +620,7 @@ export const SchematicView = ({
     (e: React.PointerEvent<SVGSVGElement>) => {
       const wp = wpState.current;
       if (wp) {
-        const p = toWorld(e);
+        const p = snapPoint(toWorld(e));
         const points = wp.points.map((pt, i) => (i === wp.index ? p : pt));
         const drag = { ...wp, points };
         wpState.current = drag;
@@ -595,12 +629,11 @@ export const SchematicView = ({
       }
       const drag = dragState.current;
       if (drag) {
-        if (!onNodeMoved) return;
-        setDragPos({
-          key: drag.key,
-          x: drag.origX + (e.clientX - drag.startX) / view.scale,
-          y: drag.origY + (e.clientY - drag.startY) / view.scale,
-        });
+        if (!onNodesMoved) return;
+        // つかんだノードの移動先をスナップし、その差分を全体へ適用する
+        const tx = snapValue(drag.origX + (e.clientX - drag.startX) / view.scale);
+        const ty = snapValue(drag.origY + (e.clientY - drag.startY) / view.scale);
+        setDragPos({ keys: drag.keys, dx: tx - drag.origX, dy: ty - drag.origY });
         return;
       }
       const pan = panState.current;
@@ -612,7 +645,7 @@ export const SchematicView = ({
         }));
       }
     },
-    [onNodeMoved, toWorld, view.scale],
+    [onNodesMoved, snapPoint, snapValue, toWorld, view.scale],
   );
 
   const onPointerUp = useCallback(
@@ -623,13 +656,30 @@ export const SchematicView = ({
       } else {
         const drag = dragState.current;
         if (drag) {
-          const dx = (e.clientX - drag.startX) / view.scale;
-          const dy = (e.clientY - drag.startY) / view.scale;
-          // 動かなければ選択、動いたら移動確定
-          if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
-            onSelect?.({ kind: 'node', key: drag.key });
-          } else if (onNodeMoved) {
-            onNodeMoved(drag.key, drag.origX + dx, drag.origY + dy);
+          const rawDx = (e.clientX - drag.startX) / view.scale;
+          const rawDy = (e.clientY - drag.startY) / view.scale;
+          // 動かなければ選択(Shift でトグル追加)、動いたら移動確定
+          if (Math.abs(rawDx) <= 1 && Math.abs(rawDy) <= 1) {
+            if (drag.shift && selection?.kind === 'node') {
+              const keys = selection.keys.includes(drag.grabbed)
+                ? selection.keys.filter((k) => k !== drag.grabbed)
+                : [...selection.keys, drag.grabbed];
+              onSelect?.(keys.length > 0 ? { kind: 'node', keys } : null);
+            } else {
+              onSelect?.({ kind: 'node', keys: [drag.grabbed] });
+            }
+          } else if (onNodesMoved) {
+            const tx = snapValue(drag.origX + rawDx);
+            const ty = snapValue(drag.origY + rawDy);
+            const dx = tx - drag.origX;
+            const dy = ty - drag.origY;
+            const byKey = new Map(diagram.nodes.map((n) => [n.key, n]));
+            onNodesMoved(
+              drag.keys
+                .map((key) => byKey.get(key))
+                .filter((n) => n !== undefined)
+                .map((n) => ({ key: n.key, x: n.x + dx, y: n.y + dy })),
+            );
           }
         } else if (panState.current) {
           const moved =
@@ -645,7 +695,7 @@ export const SchematicView = ({
       setWpDrag(null);
       setDragPos(null);
     },
-    [onNodeMoved, onRouteChanged, onSelect, view.scale],
+    [diagram.nodes, onNodesMoved, onRouteChanged, onSelect, selection, snapValue, view.scale],
   );
 
   const onEdgeClick = useCallback(
@@ -668,7 +718,27 @@ export const SchematicView = ({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
     >
+      {grid?.show && (
+        <defs>
+          <pattern
+            id="grid-pattern"
+            width={grid.size}
+            height={grid.size}
+            patternUnits="userSpaceOnUse"
+          >
+            <path
+              d={`M ${grid.size} 0 L 0 0 0 ${grid.size}`}
+              fill="none"
+              stroke="#ddd"
+              strokeWidth={0.5}
+            />
+          </pattern>
+        </defs>
+      )}
       <g transform={`translate(${view.x}, ${view.y}) scale(${view.scale})`}>
+        {grid?.show && (
+          <rect x={-20000} y={-20000} width={40000} height={40000} fill="url(#grid-pattern)" />
+        )}
         <DiagramContents
           diagram={diagram}
           styles={styles}

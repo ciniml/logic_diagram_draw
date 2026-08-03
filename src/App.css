@@ -105,6 +105,35 @@ body,
   padding: 2px 4px;
 }
 
+.grid-control {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #444;
+  white-space: nowrap;
+}
+
+.align-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 4px;
+}
+
+.align-grid button {
+  padding: 3px 4px;
+  font-size: 11px;
+  border: 1px solid #aaa;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.align-grid button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .prop-panel button {
   padding: 3px 8px;
   border: 1px solid #aaa;
