@@ -30,6 +30,8 @@ export interface NodeStyle {
   label?: string;
   /** ラベルの位置オフセット(既定位置からの相対) */
   labelOffset?: { x: number; y: number };
+  /** ノード名ラベルを非表示にする */
+  hideLabel?: boolean;
   /** 下位モジュールの内部を図中に展開表示する */
   expanded?: boolean;
   /** ポート名ラベルの位置オフセット(ポート基準・ノード相対) */

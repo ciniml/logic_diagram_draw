@@ -31,6 +31,10 @@ export interface DiagramStyles {
   groups?: Record<string, { label?: string; nodes: string[] }>;
   /** ノードキー → (ポート名 → ポート名ラベルのオフセット) */
   portLabelOffsets?: Record<string, Record<string, Point>>;
+  /** ノード名ラベルを全体で非表示にする(ビュー設定) */
+  hideNodeLabels?: boolean;
+  /** ノードキー → ノード名ラベルの個別非表示 */
+  nodeLabelHidden?: Record<string, boolean>;
 }
 
 /** ウェイポイントドラッグ中の一時状態 */
@@ -122,6 +126,7 @@ const CellBody = ({
   fill,
   label,
   labelOffset,
+  showLabel,
   selected,
   labelHandlers,
 }: {
@@ -129,6 +134,7 @@ const CellBody = ({
   fill?: string;
   label?: string;
   labelOffset: Point;
+  showLabel: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => (
@@ -152,9 +158,11 @@ const CellBody = ({
     >
       {node.label}
     </text>
-    <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
-      {label ?? node.name}
-    </text>
+    {showLabel && (
+      <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
+        {label ?? node.name}
+      </text>
+    )}
     {node.ports.map((p) => (
       <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
         <circle r={2} fill="#333" />
@@ -233,6 +241,7 @@ const SymbolBody = ({
   fill,
   label,
   labelOffset,
+  showLabel,
   selected,
   labelHandlers,
 }: {
@@ -240,6 +249,7 @@ const SymbolBody = ({
   fill?: string;
   label?: string;
   labelOffset: Point;
+  showLabel: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => {
@@ -248,9 +258,11 @@ const SymbolBody = ({
   return (
     <>
       <SymbolShapes symbol={symbol} fill={fill} stroke={stroke} strokeWidth={selected ? 2.4 : 1.5} />
-      <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
-        {label ?? node.name}
-      </text>
+      {showLabel && (
+        <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
+          {label ?? node.name}
+        </text>
+      )}
       {node.ports.map((p) => (
         <circle key={p.name} cx={p.x} cy={p.y} r={1.6} fill="#333" />
       ))}
@@ -264,6 +276,7 @@ const ContainerBody = ({
   fill,
   label,
   labelOffset,
+  showLabel,
   selected,
   labelHandlers,
 }: {
@@ -271,6 +284,7 @@ const ContainerBody = ({
   fill?: string;
   label?: string;
   labelOffset: Point;
+  showLabel: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => (
@@ -283,17 +297,19 @@ const ContainerBody = ({
       strokeWidth={selected ? 2.5 : 1.2}
       rx={4}
     />
-    <text
-      x={8 + labelOffset.x}
-      y={12 + labelOffset.y}
-      dy="0.35em"
-      fontSize={10}
-      fontWeight={600}
-      fill="#556"
-      {...labelHandlers}
-    >
-      {label ?? node.name}
-    </text>
+    {showLabel && (
+      <text
+        x={8 + labelOffset.x}
+        y={12 + labelOffset.y}
+        dy="0.35em"
+        fontSize={10}
+        fontWeight={600}
+        fill="#556"
+        {...labelHandlers}
+      >
+        {label ?? node.name}
+      </text>
+    )}
     <text x={node.width - 8} y={12} dy="0.35em" textAnchor="end" fontSize={9} fill="#99a">
       {node.cellType}
     </text>
@@ -345,6 +361,8 @@ const ModulePortBody = ({
   fill?: string;
   label?: string;
   labelOffset: Point;
+  /** 矢羽の中央テキストはポート名そのものなので非表示対象にしない */
+  showLabel?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => {
@@ -675,7 +693,9 @@ export const DiagramContents = ({
           style: { cursor: 'move' },
         }
       : undefined;
-    const bodyProps = { node, fill, label, labelOffset, selected, labelHandlers };
+    const showLabel =
+      !styles?.hideNodeLabels && !styles?.nodeLabelHidden?.[node.key];
+    const bodyProps = { node, fill, label, labelOffset, showLabel, selected, labelHandlers };
     return (
       <g
         key={node.id}

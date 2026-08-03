@@ -63,6 +63,7 @@ export default function App() {
   const [symbolLibrary, setSymbolLibrary] = useState<SymbolLibraryFile | undefined>(undefined);
   const [symbolEditorOpen, setSymbolEditorOpen] = useState(false);
   const [grid, setGrid] = useState<GridSettings>({ show: true, snap: true, size: 10 });
+  const [showNodeNames, setShowNodeNames] = useState(true);
   const [notice, setNotice] = useState<string>('');
   const [error, setError] = useState<string>('');
 
@@ -174,11 +175,13 @@ export default function App() {
     const nodeLabels: Record<string, string> = {};
     const nodeLabelOffsets: Record<string, Point> = {};
     const portLabelOffsets: Record<string, Record<string, Point>> = {};
+    const nodeLabelHidden: Record<string, boolean> = {};
     for (const [key, style] of Object.entries(nodes)) {
       if (style.color) nodeColors[key] = style.color;
       if (style.label) nodeLabels[key] = style.label;
       if (style.labelOffset) nodeLabelOffsets[key] = style.labelOffset;
       if (style.portLabelOffsets) portLabelOffsets[key] = style.portLabelOffsets;
+      if (style.hideLabel) nodeLabelHidden[key] = true;
     }
     const netColors: Record<string, string> = {};
     const netRoutes: Record<string, Record<string, Point[]>> = {};
@@ -193,9 +196,11 @@ export default function App() {
       netRoutes,
       nodeLabelOffsets,
       portLabelOffsets,
+      nodeLabelHidden,
+      hideNodeLabels: !showNodeNames,
       groups: getModuleGroups(styleDoc, moduleName),
     };
-  }, [styleDoc, moduleName]);
+  }, [styleDoc, moduleName, showNodeNames]);
 
   const selectionColor =
     singleNodeKey !== null
@@ -240,6 +245,20 @@ export default function App() {
       );
     },
     [moduleName],
+  );
+
+  const selectionLabelHidden =
+    singleNodeKey !== null &&
+    (getModuleNodes(styleDoc, moduleName)?.[singleNodeKey]?.hideLabel ?? false);
+
+  const setSelectionLabelHidden = useCallback(
+    (hidden: boolean) => {
+      if (singleNodeKey === null) return;
+      setStyleDoc((prev) =>
+        withNodeStyle(prev, moduleName, singleNodeKey, { hideLabel: hidden || undefined }),
+      );
+    },
+    [singleNodeKey, moduleName],
   );
 
   /** コンテナポート名ラベル位置の確定(null で既定位置へリセット) */
@@ -544,6 +563,14 @@ export default function App() {
         <label className="grid-control">
           <input
             type="checkbox"
+            checked={showNodeNames}
+            onChange={(e) => setShowNodeNames(e.target.checked)}
+          />
+          ノード名
+        </label>
+        <label className="grid-control">
+          <input
+            type="checkbox"
             checked={grid.show}
             onChange={(e) => setGrid((g) => ({ ...g, show: e.target.checked }))}
           />
@@ -648,6 +675,16 @@ export default function App() {
               <button onClick={selectionGroupId ? ungroupSelection : groupSelection}>
                 {selectionGroupId ? 'グループ解除' : 'グループ化'}
               </button>
+            )}
+            {singleNodeKey !== null && (
+              <label className="prop-row">
+                名前を表示
+                <input
+                  type="checkbox"
+                  checked={!selectionLabelHidden}
+                  onChange={(e) => setSelectionLabelHidden(!e.target.checked)}
+                />
+              </label>
             )}
             {singleNodeKey !== null && (
               <label className="prop-row">
