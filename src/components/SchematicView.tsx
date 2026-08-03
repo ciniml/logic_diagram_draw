@@ -25,6 +25,8 @@ export interface DiagramStyles {
   nodeLabels?: Record<string, string>;
   /** ネットキー → (エッジ経路キー → ウェイポイント列) */
   netRoutes?: Record<string, Record<string, Point[]>>;
+  /** ノードキー → ラベル位置オフセット */
+  nodeLabelOffsets?: Record<string, Point>;
 }
 
 /** ウェイポイントドラッグ中の一時状態 */
@@ -43,10 +45,21 @@ export interface WaypointDrag {
   startY: number;
 }
 
+/** ラベル text 要素へ展開するイベントハンドラ */
+interface LabelHandlers {
+  onPointerDown?: (e: React.PointerEvent<SVGTextElement>) => void;
+  onDoubleClick?: (e: React.MouseEvent<SVGTextElement>) => void;
+  style?: React.CSSProperties;
+}
+
 interface Handlers {
   onNodePointerDown?: (node: LaidOutNode, e: React.PointerEvent<SVGGElement>) => void;
   onNodeDoubleClick?: (node: LaidOutNode) => void;
   onEdgeClick?: (edge: LaidOutEdge) => void;
+  /** ノードラベルのドラッグ開始 */
+  onLabelPointerDown?: (node: LaidOutNode, e: React.PointerEvent<SVGTextElement>) => void;
+  /** ノードラベルのダブルクリック(位置リセット) */
+  onLabelDoubleClick?: (node: LaidOutNode) => void;
   /** 選択中エッジ上での押下(ウェイポイント新規作成) */
   onEdgePointerDown?: (
     edge: LaidOutEdge,
@@ -70,12 +83,16 @@ const CellBody = ({
   node,
   fill,
   label,
+  labelOffset,
   selected,
+  labelHandlers,
 }: {
   node: LaidOutNode;
   fill?: string;
   label?: string;
+  labelOffset: Point;
   selected: boolean;
+  labelHandlers?: LabelHandlers;
 }) => (
   <>
     <rect
@@ -97,7 +114,7 @@ const CellBody = ({
     >
       {node.label}
     </text>
-    <text x={0} y={-5} fontSize={9} fill="#888">
+    <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
       {label ?? node.name}
     </text>
     {node.ports.map((p) => (
@@ -177,19 +194,23 @@ const SymbolBody = ({
   node,
   fill,
   label,
+  labelOffset,
   selected,
+  labelHandlers,
 }: {
   node: LaidOutNode;
   fill?: string;
   label?: string;
+  labelOffset: Point;
   selected: boolean;
+  labelHandlers?: LabelHandlers;
 }) => {
   const symbol = node.symbol!;
   const stroke = selected ? SELECT_COLOR : '#333';
   return (
     <>
       <SymbolShapes symbol={symbol} fill={fill} stroke={stroke} strokeWidth={selected ? 2.4 : 1.5} />
-      <text x={0} y={-5} fontSize={9} fill="#888">
+      <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
         {label ?? node.name}
       </text>
       {node.ports.map((p) => (
@@ -203,12 +224,16 @@ const ModulePortBody = ({
   node,
   fill,
   label,
+  labelOffset,
   selected,
+  labelHandlers,
 }: {
   node: LaidOutNode;
   fill?: string;
   label?: string;
+  labelOffset: Point;
   selected: boolean;
+  labelHandlers?: LabelHandlers;
 }) => {
   const isInput = node.kind === 'modulePortIn';
   const w = node.width;
@@ -225,13 +250,15 @@ const ModulePortBody = ({
         stroke={selected ? SELECT_COLOR : '#333'}
         strokeWidth={selected ? 2.4 : 1.2}
       />
+      {/* 矢羽の先端 8px を除いた光学中心に置き、dy でベースラインを中央へ */}
       <text
-        x={w / 2}
-        y={h / 2}
+        x={(isInput ? (w - 8) / 2 : (w + 8) / 2) + labelOffset.x}
+        y={h / 2 + labelOffset.y}
+        dy="0.35em"
         textAnchor="middle"
-        dominantBaseline="central"
         fontSize={11}
         fill="#222"
+        {...labelHandlers}
       >
         {label ?? node.label}
       </text>
@@ -247,7 +274,10 @@ export const DiagramContents = ({
   wpDrag,
   onNodePointerDown,
   onNodeDoubleClick,
+  labelDrag,
   onEdgeClick,
+  onLabelPointerDown,
+  onLabelDoubleClick,
   onEdgePointerDown,
   onWaypointPointerDown,
   onWaypointDoubleClick,
@@ -259,6 +289,8 @@ export const DiagramContents = ({
   dragPos?: { keys: string[]; dx: number; dy: number } | null;
   /** ドラッグ中ウェイポイントの一時経路 */
   wpDrag?: WaypointDrag | null;
+  /** ドラッグ中ラベルの一時オフセット */
+  labelDrag?: { key: string; x: number; y: number } | null;
 } & Handlers) => {
   const nodeByKey = useMemo(
     () => new Map(diagram.nodes.map((n) => [n.key, n])),
@@ -430,6 +462,18 @@ export const DiagramContents = ({
         const selected = selection?.kind === 'node' && selection.keys.includes(node.key);
         const fill = styles?.nodeColors?.[node.key];
         const label = styles?.nodeLabels?.[node.key];
+        const labelOffset =
+          labelDrag?.key === node.key
+            ? { x: labelDrag.x, y: labelDrag.y }
+            : (styles?.nodeLabelOffsets?.[node.key] ?? { x: 0, y: 0 });
+        const labelHandlers: LabelHandlers | undefined = onLabelPointerDown
+          ? {
+              onPointerDown: (e) => onLabelPointerDown(node, e),
+              onDoubleClick: onLabelDoubleClick ? () => onLabelDoubleClick(node) : undefined,
+              style: { cursor: 'move' },
+            }
+          : undefined;
+        const bodyProps = { node, fill, label, labelOffset, selected, labelHandlers };
         return (
           <g
             key={node.id}
@@ -439,11 +483,11 @@ export const DiagramContents = ({
             onDoubleClick={onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined}
           >
             {node.kind !== 'cell' ? (
-              <ModulePortBody node={node} fill={fill} label={label} selected={selected} />
+              <ModulePortBody {...bodyProps} />
             ) : node.symbol ? (
-              <SymbolBody node={node} fill={fill} label={label} selected={selected} />
+              <SymbolBody {...bodyProps} />
             ) : (
-              <CellBody node={node} fill={fill} label={label} selected={selected} />
+              <CellBody {...bodyProps} />
             )}
           </g>
         );
@@ -478,6 +522,7 @@ export const SchematicView = ({
   onNodesMoved,
   onCellDoubleClick,
   onRouteChanged,
+  onLabelMoved,
 }: {
   diagram: LaidOutDiagram;
   styles?: DiagramStyles;
@@ -491,11 +536,14 @@ export const SchematicView = ({
   onCellDoubleClick?: (node: LaidOutNode) => void;
   /** ウェイポイント編集の確定(points が空なら経路削除) */
   onRouteChanged?: (netKey: string, routeKey: string, points: Point[]) => void;
+  /** ラベル位置の確定(null でリセット) */
+  onLabelMoved?: (key: string, offset: Point | null) => void;
 }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, scale: 1 });
   const [dragPos, setDragPos] = useState<{ keys: string[]; dx: number; dy: number } | null>(null);
   const [wpDrag, setWpDrag] = useState<WaypointDrag | null>(null);
+  const [labelDrag, setLabelDrag] = useState<{ key: string; x: number; y: number } | null>(null);
   const panState = useRef<{ startX: number; startY: number; viewX: number; viewY: number } | null>(
     null,
   );
@@ -509,6 +557,13 @@ export const SchematicView = ({
     origY: number;
   } | null>(null);
   const wpState = useRef<WaypointDrag | null>(null);
+  const labelState = useRef<{
+    key: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
 
   const toWorld = useCallback(
     (e: { clientX: number; clientY: number }): Point => {
@@ -612,6 +667,28 @@ export const SchematicView = ({
     [selection],
   );
 
+  const onLabelPointerDown = useCallback(
+    (node: LaidOutNode, e: React.PointerEvent<SVGTextElement>) => {
+      if (!onLabelMoved) return;
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const off = styles?.nodeLabelOffsets?.[node.key] ?? { x: 0, y: 0 };
+      labelState.current = {
+        key: node.key,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: off.x,
+        origY: off.y,
+      };
+    },
+    [onLabelMoved, styles],
+  );
+
+  const onLabelDoubleClick = useCallback(
+    (node: LaidOutNode) => onLabelMoved?.(node.key, null),
+    [onLabelMoved],
+  );
+
   /** 選択中エッジ上での押下: 最寄りセグメントにウェイポイントを挿入してドラッグ開始 */
   const onEdgePointerDown = useCallback(
     (edge: LaidOutEdge, displayedPts: Point[], custom: Point[], e: React.PointerEvent<SVGElement>) => {
@@ -690,6 +767,15 @@ export const SchematicView = ({
 
   const onPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const lbl = labelState.current;
+      if (lbl) {
+        setLabelDrag({
+          key: lbl.key,
+          x: lbl.origX + (e.clientX - lbl.startX) / view.scale,
+          y: lbl.origY + (e.clientY - lbl.startY) / view.scale,
+        });
+        return;
+      }
       const wp = wpState.current;
       if (wp) {
         const { p, guides } = snapWaypoint(toWorld(e), wp, e.altKey);
@@ -723,6 +809,19 @@ export const SchematicView = ({
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
+      const lbl = labelState.current;
+      if (lbl) {
+        // 無移動ならコミットしない(ダブルクリックのリセットを成立させる)
+        if (Math.abs(e.clientX - lbl.startX) + Math.abs(e.clientY - lbl.startY) > 2) {
+          onLabelMoved?.(lbl.key, {
+            x: lbl.origX + (e.clientX - lbl.startX) / view.scale,
+            y: lbl.origY + (e.clientY - lbl.startY) / view.scale,
+          });
+        }
+        labelState.current = null;
+        setLabelDrag(null);
+        return;
+      }
       const wp = wpState.current;
       if (wp) {
         // 動かしていなければコミットしない(クリック/ダブルクリック削除を成立させる)
@@ -769,10 +868,12 @@ export const SchematicView = ({
       wpState.current = null;
       dragState.current = null;
       panState.current = null;
+      labelState.current = null;
       setWpDrag(null);
       setDragPos(null);
+      setLabelDrag(null);
     },
-    [diagram.nodes, onNodesMoved, onRouteChanged, onSelect, selection, snapValue, view.scale],
+    [diagram.nodes, onLabelMoved, onNodesMoved, onRouteChanged, onSelect, selection, snapValue, view.scale],
   );
 
   const onEdgeClick = useCallback(
@@ -822,9 +923,12 @@ export const SchematicView = ({
           selection={selection}
           dragPos={dragPos}
           wpDrag={wpDrag}
+          labelDrag={labelDrag}
           onNodePointerDown={onNodePointerDown}
           onNodeDoubleClick={onCellDoubleClick}
           onEdgeClick={onSelect ? onEdgeClick : undefined}
+          onLabelPointerDown={onLabelMoved ? onLabelPointerDown : undefined}
+          onLabelDoubleClick={onLabelMoved ? onLabelDoubleClick : undefined}
           onEdgePointerDown={onRouteChanged ? onEdgePointerDown : undefined}
           onWaypointPointerDown={onRouteChanged ? onWaypointPointerDown : undefined}
           onWaypointDoubleClick={onRouteChanged ? onWaypointDoubleClick : undefined}

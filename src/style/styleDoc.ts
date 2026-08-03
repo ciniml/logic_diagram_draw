@@ -28,6 +28,8 @@ export interface NodeStyle {
   symbol?: string;
   /** 表示名(インスタンス名の代わりに表示する) */
   label?: string;
+  /** ラベルの位置オフセット(既定位置からの相対) */
+  labelOffset?: { x: number; y: number };
   hint?: CellHint;
 }
 

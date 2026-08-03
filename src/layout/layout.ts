@@ -227,10 +227,11 @@ export const layoutModule = async (
   const portByBoundaryId = new Map(module.ports.map((p) => [boundaryId(p.name), p]));
 
   const nodes: LaidOutNode[] = (result.children ?? []).map((n) => {
+    // ELK のポート座標は矩形の左上なので、中心へ補正して返す
     const ports: LaidOutPort[] = (n.ports ?? []).map((p) => ({
       name: portNameById.get(p.id!) ?? '',
-      x: p.x ?? 0,
-      y: p.y ?? 0,
+      x: (p.x ?? 0) + (p.width ?? 0) / 2,
+      y: (p.y ?? 0) + (p.height ?? 0) / 2,
       side: (p.x ?? 0) < (n.width ?? 0) / 2 ? ('west' as const) : ('east' as const),
     }));
     const base = { x: n.x ?? 0, y: n.y ?? 0, width: n.width ?? 0, height: n.height ?? 0, ports };

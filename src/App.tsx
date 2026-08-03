@@ -160,9 +160,11 @@ export default function App() {
     const nodes = getModuleNodes(styleDoc, moduleName) ?? {};
     const nodeColors: Record<string, string> = {};
     const nodeLabels: Record<string, string> = {};
+    const nodeLabelOffsets: Record<string, Point> = {};
     for (const [key, style] of Object.entries(nodes)) {
       if (style.color) nodeColors[key] = style.color;
       if (style.label) nodeLabels[key] = style.label;
+      if (style.labelOffset) nodeLabelOffsets[key] = style.labelOffset;
     }
     const netColors: Record<string, string> = {};
     const netRoutes: Record<string, Record<string, Point[]>> = {};
@@ -170,7 +172,7 @@ export default function App() {
       if (style.color) netColors[key] = style.color;
       if (style.routes && Object.keys(style.routes).length > 0) netRoutes[key] = style.routes;
     }
-    return { nodeColors, netColors, nodeLabels, netRoutes };
+    return { nodeColors, netColors, nodeLabels, netRoutes, nodeLabelOffsets };
   }, [styleDoc, moduleName]);
 
   const selectionColor =
@@ -206,6 +208,16 @@ export default function App() {
       );
     },
     [singleNodeKey, moduleName],
+  );
+
+  /** ラベル位置の確定(null で既定位置へリセット) */
+  const onLabelMoved = useCallback(
+    (key: string, offset: Point | null) => {
+      setStyleDoc((prev) =>
+        withNodeStyle(prev, moduleName, key, { labelOffset: offset ?? undefined }),
+      );
+    },
+    [moduleName],
   );
 
   /** ウェイポイント編集の確定(空配列は経路削除) */
@@ -495,6 +507,7 @@ export default function App() {
             onNodesMoved={onNodesMoved}
             onCellDoubleClick={onCellDoubleClick}
             onRouteChanged={onRouteChanged}
+            onLabelMoved={onLabelMoved}
           />
         ) : (
           <div className="placeholder">
