@@ -34,6 +34,8 @@ export interface NodeStyle {
   hideLabel?: boolean;
   /** 下位モジュールの内部を図中に展開表示する */
   expanded?: boolean;
+  /** 向き: r = 時計回りの回転角、fx = 左右反転(回転前に適用) */
+  orient?: { r?: 0 | 90 | 180 | 270; fx?: boolean };
   /** ポート名ラベルの位置オフセット(ポート基準・ノード相対) */
   portLabelOffsets?: Record<string, { x: number; y: number }>;
   /** 展開コンテナの境界ポート位置(辺に沿った座標、コンテナ相対) */
@@ -67,9 +69,19 @@ export interface ModuleStyle {
   groups?: Record<string, GroupStyle>;
 }
 
+/** 図全体の既定スタイル(個別指定があればそちらが優先) */
+export interface DiagramTheme {
+  nodeStrokeColor?: string;
+  nodeFillColor?: string;
+  nodeStrokeWidth?: number;
+  edgeColor?: string;
+  edgeWidth?: number;
+}
+
 export interface StyleDoc {
   version: 1;
   modules: Record<string, ModuleStyle>;
+  theme?: DiagramTheme;
 }
 
 export const emptyStyleDoc = (): StyleDoc => ({ version: 1, modules: {} });
@@ -186,7 +198,11 @@ export const parseStyleDoc = (content: string): StyleDoc => {
   if (json.version !== 1 || typeof json.modules !== 'object' || json.modules === null) {
     throw new Error('not a style document (expected {version: 1, modules: {...}})');
   }
-  return { version: 1, modules: json.modules as Record<string, ModuleStyle> };
+  return {
+    version: 1,
+    modules: json.modules as Record<string, ModuleStyle>,
+    theme: json.theme,
+  };
 };
 
 export const serializeStyleDoc = (doc: StyleDoc): string => JSON.stringify(doc, null, 2) + '\n';

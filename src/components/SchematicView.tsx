@@ -39,7 +39,32 @@ export interface DiagramStyles {
   netWidthLabelOffsets?: Record<string, Record<string, Point>>;
   /** ネットキー → (エッジ経路キー → バス斜線マークの調整) */
   netBusMarks?: Record<string, Record<string, { d?: number; flip?: boolean }>>;
+  /** 図全体の既定スタイル */
+  theme?: {
+    nodeStrokeColor?: string;
+    nodeFillColor?: string;
+    nodeStrokeWidth?: number;
+    edgeColor?: string;
+    edgeWidth?: number;
+  };
 }
+
+/** テーマ + 既定値を解決した描画パラメータ */
+export interface ResolvedTheme {
+  nodeStroke: string;
+  nodeFill: string;
+  nodeStrokeWidth: number;
+  edgeColor: string;
+  edgeWidth: number;
+}
+
+export const resolveTheme = (theme?: DiagramStyles['theme']): ResolvedTheme => ({
+  nodeStroke: theme?.nodeStrokeColor ?? '#333',
+  nodeFill: theme?.nodeFillColor ?? '#ffffff',
+  nodeStrokeWidth: theme?.nodeStrokeWidth ?? 1.5,
+  edgeColor: theme?.edgeColor ?? '#2266aa',
+  edgeWidth: theme?.edgeWidth ?? 1.2,
+});
 
 /** ウェイポイントドラッグ中の一時状態 */
 export interface WaypointDrag {
@@ -112,7 +137,6 @@ interface Handlers {
   onBusMarkDoubleClick?: (edge: LaidOutEdge) => void;
 }
 
-const DEFAULT_EDGE_COLOR = '#2266aa';
 const SELECT_COLOR = '#e6631c';
 
 /** ラベルドラッグ中に所属先を示す点線 */
@@ -310,6 +334,7 @@ const CellBody = ({
   labelDragging,
   selected,
   labelHandlers,
+  theme,
 }: {
   node: LaidOutNode;
   fill?: string;
@@ -319,14 +344,15 @@ const CellBody = ({
   labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
+  theme: ResolvedTheme;
 }) => (
   <>
     <rect
       width={node.width}
       height={node.height}
-      fill={fill ?? '#fff'}
-      stroke={selected ? SELECT_COLOR : '#333'}
-      strokeWidth={selected ? 2.5 : 1.5}
+      fill={fill ?? theme.nodeFill}
+      stroke={selected ? SELECT_COLOR : theme.nodeStroke}
+      strokeWidth={selected ? theme.nodeStrokeWidth + 1 : theme.nodeStrokeWidth}
       rx={2}
     />
     <text
@@ -348,21 +374,24 @@ const CellBody = ({
         {label ?? node.name}
       </text>
     )}
-    {node.ports.map((p) => (
-      <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
-        <circle r={2} fill="#333" />
-        <text
-          x={p.side === 'west' ? 4 : -4}
-          y={0}
-          textAnchor={p.side === 'west' ? 'start' : 'end'}
-          dominantBaseline="central"
-          fontSize={8}
-          fill="#555"
-        >
-          {p.name}
-        </text>
-      </g>
-    ))}
+    {node.ports.map((p) => {
+      const horiz = p.side === 'west' || p.side === 'east';
+      return (
+        <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
+          <circle r={2} fill="#333" />
+          <text
+            x={horiz ? (p.side === 'west' ? 4 : -4) : 0}
+            y={horiz ? 0 : p.side === 'north' ? 8 : -7}
+            textAnchor={horiz ? (p.side === 'west' ? 'start' : 'end') : 'middle'}
+            dominantBaseline="central"
+            fontSize={8}
+            fill="#555"
+          >
+            {p.name}
+          </text>
+        </g>
+      );
+    })}
   </>
 );
 
@@ -430,6 +459,7 @@ const SymbolBody = ({
   labelDragging,
   selected,
   labelHandlers,
+  theme,
 }: {
   node: LaidOutNode;
   fill?: string;
@@ -439,12 +469,34 @@ const SymbolBody = ({
   labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
+  theme: ResolvedTheme;
 }) => {
   const symbol = node.symbol!;
-  const stroke = selected ? SELECT_COLOR : '#333';
+  const stroke = selected ? SELECT_COLOR : theme.nodeStroke;
+  // 向きの変換(反転 → 回転の順に適用)。元サイズはシンボル定義のもの
+  const o = node.orient;
+  const ow = symbol.width;
+  const oh = symbol.height;
+  const rot =
+    o?.r === 90
+      ? `translate(${oh} 0) rotate(90)`
+      : o?.r === 180
+        ? `translate(${ow} ${oh}) rotate(180)`
+        : o?.r === 270
+          ? `translate(0 ${ow}) rotate(270)`
+          : '';
+  const flip = o?.fx ? `translate(${ow} 0) scale(-1 1)` : '';
+  const transform = `${rot} ${flip}`.trim() || undefined;
   return (
     <>
-      <SymbolShapes symbol={symbol} fill={fill} stroke={stroke} strokeWidth={selected ? 2.4 : 1.5} />
+      <g transform={transform}>
+        <SymbolShapes
+          symbol={symbol}
+          fill={fill ?? theme.nodeFill}
+          stroke={stroke}
+          strokeWidth={selected ? theme.nodeStrokeWidth + 0.9 : theme.nodeStrokeWidth}
+        />
+      </g>
       {showLabel && labelDragging && (
         <LeaderLine from={{ x: labelOffset.x, y: -5 + labelOffset.y }} to={{ x: 0, y: 0 }} />
       )}
@@ -470,6 +522,7 @@ const ContainerBody = ({
   labelDragging,
   selected,
   labelHandlers,
+  theme,
 }: {
   node: LaidOutNode;
   fill?: string;
@@ -479,14 +532,15 @@ const ContainerBody = ({
   labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
+  theme: ResolvedTheme;
 }) => (
   <>
     <rect
       width={node.width}
       height={node.height}
       fill={fill ?? '#f7f9fb'}
-      stroke={selected ? SELECT_COLOR : '#667'}
-      strokeWidth={selected ? 2.5 : 1.2}
+      stroke={selected ? SELECT_COLOR : theme.nodeStroke}
+      strokeWidth={selected ? theme.nodeStrokeWidth + 1 : theme.nodeStrokeWidth}
       rx={4}
     />
     {showLabel && labelDragging && (
@@ -589,6 +643,7 @@ const ModulePortBody = ({
   fill,
   label,
   selected,
+  theme,
 }: {
   node: LaidOutNode;
   fill?: string;
@@ -599,6 +654,7 @@ const ModulePortBody = ({
   labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
+  theme: ResolvedTheme;
 }) => {
   const isInput = node.kind === 'modulePortIn';
   const w = node.width;
@@ -612,8 +668,8 @@ const ModulePortBody = ({
       <polygon
         points={points}
         fill={fill ?? (isInput ? '#e8f1fb' : '#fbeee8')}
-        stroke={selected ? SELECT_COLOR : '#333'}
-        strokeWidth={selected ? 2.4 : 1.2}
+        stroke={selected ? SELECT_COLOR : theme.nodeStroke}
+        strokeWidth={selected ? theme.nodeStrokeWidth + 1 : theme.nodeStrokeWidth}
       />
       {/* 矢羽の先端 8px を除いた光学中心に置き、dy でベースラインを中央へ。
           ポート名そのものなので位置は固定(ドラッグ対象にしない) */}
@@ -681,6 +737,7 @@ export const DiagramContents = ({
     () => new Map(diagram.nodes.map((n) => [n.key, n])),
     [diagram.nodes],
   );
+  const theme = resolveTheme(styles?.theme);
 
   // 展開コンテナのドラッグでは内部ノード(key が "親/..." )も一緒に動かす
   const inDrag = (key: string): boolean =>
@@ -738,7 +795,7 @@ export const DiagramContents = ({
     for (const [gk, list] of groups) {
       if (list.length < 2) continue;
       const netKey = gk.slice(0, gk.indexOf('|'));
-      const color = styles?.netColors?.[netKey] ?? DEFAULT_EDGE_COLOR;
+      const color = styles?.netColors?.[netKey] ?? theme.edgeColor;
       for (let i = 0; i < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
           const A = displayedPts(list[i]);
@@ -831,8 +888,8 @@ export const DiagramContents = ({
         const netKey = edgeStyleKey(edge);
         const routeKey = edgeRouteKey(edge);
         const selected = selection?.kind === 'net' && selection.key === netKey;
-        const color = selected ? SELECT_COLOR : (styles?.netColors?.[netKey] ?? DEFAULT_EDGE_COLOR);
-        const width = (edge.bitWidth > 1 ? 2.5 : 1.2) + (selected ? 0.8 : 0);
+        const color = selected ? SELECT_COLOR : (styles?.netColors?.[netKey] ?? theme.edgeColor);
+        const width = (edge.bitWidth > 1 ? theme.edgeWidth * 2 : theme.edgeWidth) + (selected ? 0.8 : 0);
 
         // 手動経路(ドラッグ中はその一時経路)を優先
         const custom =
@@ -951,7 +1008,7 @@ export const DiagramContents = ({
         const netKey = edgeStyleKey(edge);
         const routeKey = edgeRouteKey(edge);
         const selected = selection?.kind === 'net' && selection.key === netKey;
-        const color = selected ? SELECT_COLOR : (styles?.netColors?.[netKey] ?? DEFAULT_EDGE_COLOR);
+        const color = selected ? SELECT_COLOR : (styles?.netColors?.[netKey] ?? theme.edgeColor);
         const custom =
           wpDrag && wpDrag.netKey === netKey && wpDrag.routeKey === routeKey
             ? wpDrag.points
@@ -1132,6 +1189,7 @@ export const DiagramContents = ({
       labelDragging: labelDrag?.key === node.key,
       selected,
       labelHandlers,
+      theme,
     };
     return (
       <g

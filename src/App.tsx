@@ -31,6 +31,7 @@ import {
   type StyleDoc,
 } from './style/styleDoc';
 import { computeCellHints, reconcileStyle } from './style/reconcile';
+import type { DiagramTheme } from './style/styleDoc';
 import {
   createSymbolContext,
   parseSymbolLibrary,
@@ -68,6 +69,7 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [symbolLibrary, setSymbolLibrary] = useState<SymbolLibraryFile | undefined>(undefined);
   const [symbolEditorOpen, setSymbolEditorOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
   const [grid, setGrid] = useState<GridSettings>({ show: true, snap: true, size: 10 });
   const [showNodeNames, setShowNodeNames] = useState(true);
   const [notice, setNotice] = useState<string>('');
@@ -166,8 +168,10 @@ export default function App() {
         .map(([key]) => key),
     );
     const portPositions: Record<string, Record<string, number>> = {};
+    const orientations: Record<string, NonNullable<import('./style/styleDoc').NodeStyle['orient']>> = {};
     for (const [key, st] of Object.entries(nodeStyles)) {
       if (st.portPositions) portPositions[key] = st.portPositions;
+      if (st.orient && (st.orient.r || st.orient.fx)) orientations[key] = st.orient;
     }
     let cancelled = false;
     layoutModule(
@@ -175,6 +179,8 @@ export default function App() {
       positions,
       symbolCtx,
       netlist ? { modules: netlist.modules, expandedKeys, portPositions } : undefined,
+      false,
+      orientations,
     )
       .then((d) => {
         if (!cancelled) setDiagram(d);
@@ -225,6 +231,7 @@ export default function App() {
       nodeLabelHidden,
       netWidthLabelOffsets,
       netBusMarks,
+      theme: styleDoc.theme,
       hideNodeLabels: !showNodeNames,
       groups: getModuleGroups(styleDoc, moduleName),
     };
@@ -606,6 +613,44 @@ export default function App() {
     setNotice('自動配置に戻しました');
   }, [moduleName]);
 
+  const selectionOrient =
+    (singleNodeKey !== null
+      ? getModuleNodes(styleDoc, moduleName)?.[singleNodeKey]?.orient
+      : undefined) ?? {};
+
+  const rotateSelection = useCallback(() => {
+    if (singleNodeKey === null) return;
+    setStyleDoc((prev) => {
+      const cur = getModuleNodes(prev, moduleName)?.[singleNodeKey]?.orient ?? {};
+      const r = ((((cur.r ?? 0) + 90) % 360) as 0 | 90 | 180 | 270);
+      const orient = { ...cur, r: r === 0 ? undefined : r };
+      return withNodeStyle(prev, moduleName, singleNodeKey, {
+        orient: orient.r || orient.fx ? orient : undefined,
+      });
+    });
+  }, [singleNodeKey, moduleName]);
+
+  const flipSelection = useCallback(() => {
+    if (singleNodeKey === null) return;
+    setStyleDoc((prev) => {
+      const cur = getModuleNodes(prev, moduleName)?.[singleNodeKey]?.orient ?? {};
+      const orient = { ...cur, fx: cur.fx ? undefined : true };
+      return withNodeStyle(prev, moduleName, singleNodeKey, {
+        orient: orient.r || orient.fx ? orient : undefined,
+      });
+    });
+  }, [singleNodeKey, moduleName]);
+
+  const setTheme = useCallback((patch: Partial<DiagramTheme>) => {
+    setStyleDoc((prev) => {
+      const theme = { ...prev.theme, ...patch };
+      for (const [k, v] of Object.entries(theme)) {
+        if (v === undefined || v === '') delete theme[k as keyof DiagramTheme];
+      }
+      return { ...prev, theme: Object.keys(theme).length > 0 ? theme : undefined };
+    });
+  }, []);
+
   const saveStyle = useCallback(() => {
     downloadBlob(
       new Blob([serializeStyleDoc(styleDoc)], { type: 'application/json' }),
@@ -680,6 +725,7 @@ export default function App() {
             <button onClick={loadStyle}>スタイル読込</button>
             <button onClick={loadSymbols}>シンボル読込</button>
             <button onClick={() => setSymbolEditorOpen(true)}>シンボル編集</button>
+            <button onClick={() => setThemeOpen((v) => !v)}>テーマ</button>
             <span className="separator" />
             <button onClick={exportSvg} disabled={!diagram}>
               SVG
@@ -752,6 +798,65 @@ export default function App() {
         </nav>
       )}
       <main className="canvas-area">
+        {themeOpen && netlist && (
+          <aside className="theme-panel">
+            <div className="prop-title">
+              <strong>テーマ(全体スタイル)</strong>
+            </div>
+            <label className="prop-row">
+              ノード線色
+              <input
+                type="color"
+                value={styleDoc.theme?.nodeStrokeColor ?? '#333333'}
+                onChange={(e) => setTheme({ nodeStrokeColor: e.target.value })}
+              />
+            </label>
+            <label className="prop-row">
+              ノード塗り
+              <input
+                type="color"
+                value={styleDoc.theme?.nodeFillColor ?? '#ffffff'}
+                onChange={(e) => setTheme({ nodeFillColor: e.target.value })}
+              />
+            </label>
+            <label className="prop-row">
+              ノード線の太さ
+              <input
+                type="number"
+                min={0.5}
+                max={6}
+                step={0.5}
+                value={styleDoc.theme?.nodeStrokeWidth ?? 1.5}
+                onChange={(e) => setTheme({ nodeStrokeWidth: Number(e.target.value) || undefined })}
+              />
+            </label>
+            <label className="prop-row">
+              エッジ色
+              <input
+                type="color"
+                value={styleDoc.theme?.edgeColor ?? '#2266aa'}
+                onChange={(e) => setTheme({ edgeColor: e.target.value })}
+              />
+            </label>
+            <label className="prop-row">
+              エッジの太さ
+              <input
+                type="number"
+                min={0.5}
+                max={6}
+                step={0.1}
+                value={styleDoc.theme?.edgeWidth ?? 1.2}
+                onChange={(e) => setTheme({ edgeWidth: Number(e.target.value) || undefined })}
+              />
+            </label>
+            <button
+              onClick={() => setStyleDoc((prev) => ({ ...prev, theme: undefined }))}
+              disabled={!styleDoc.theme}
+            >
+              既定に戻す
+            </button>
+          </aside>
+        )}
         {diagram ? (
           <SchematicView
             diagram={diagram}
@@ -845,6 +950,18 @@ export default function App() {
               <button onClick={clearSelectionRoutes} disabled={!selectionHasRoutes}>
                 経路をリセット
               </button>
+            )}
+            {selectedCell && !selectionExpanded && (
+              <div className="prop-row">
+                向き
+                <span>
+                  <button onClick={rotateSelection}>⟳90°</button>{' '}
+                  <button onClick={flipSelection}>反転</button>{' '}
+                  <small>
+                    {selectionOrient.r ?? 0}°{selectionOrient.fx ? ' / 反転' : ''}
+                  </small>
+                </span>
+              </div>
             )}
             {expandableCell && (
               <label className="prop-row">

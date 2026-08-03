@@ -27,7 +27,7 @@ export interface LaidOutPort {
   /** ノード左上からの相対座標 */
   x: number;
   y: number;
-  side: 'west' | 'east';
+  side: 'west' | 'east' | 'north' | 'south';
 }
 
 export interface LaidOutNode {
@@ -44,6 +44,8 @@ export interface LaidOutNode {
   cellType?: string;
   /** 割り付けられたシンボル(なければ箱で描画) */
   symbol?: SymbolDef;
+  /** ノードの向き(シンボル形状の描画変換に使う) */
+  orient?: Orient;
   /** 展開表示のコンテナ(内部を図中に展開している) */
   expanded?: boolean;
   /** 展開されたコンテナの内部ノード */
@@ -128,12 +130,44 @@ const endpointRef = (ep: Endpoint): { node: string; port: string } =>
 export const styleKeyOfCell = (cellName: string) => cellName;
 export const styleKeyOfModulePort = (portName: string) => `port:${portName}`;
 
+/** ノードの向き(r: 時計回り回転角、fx: 左右反転。反転を先に適用) */
+export interface Orient {
+  r?: 0 | 90 | 180 | 270;
+  fx?: boolean;
+}
+
+/** 元サイズ w×h の枠内の点を向きに従って変換する(枠サイズも 90/270 で入替) */
+const orientPoint = (p: Point, w: number, h: number, o: Orient): Point => {
+  let x = o.fx ? w - p.x : p.x;
+  const y = p.y;
+  switch (o.r ?? 0) {
+    case 90:
+      return { x: h - y, y: x };
+    case 180:
+      return { x: w - x, y: h - y };
+    case 270:
+      return { x: y, y: w - x };
+    default:
+      return { x, y };
+  }
+};
+
+const SIDES = ['WEST', 'NORTH', 'EAST', 'SOUTH'] as const;
+/** FIXED_SIDE のポート辺を向きに従って付け替える */
+const orientSide = (side: 'WEST' | 'EAST', o: Orient): (typeof SIDES)[number] => {
+  let s: (typeof SIDES)[number] = o.fx ? (side === 'WEST' ? 'EAST' : 'WEST') : side;
+  const steps = ((o.r ?? 0) / 90) % 4;
+  for (let i = 0; i < steps; i++) s = SIDES[(SIDES.indexOf(s) + 1) % 4];
+  return s;
+};
+
 interface NodeMeta {
   kind: 'cell' | 'boundary' | 'container';
   key: string;
   name: string;
   cellType?: string;
   symbol?: SymbolDef;
+  orient?: Orient;
   label: string;
   portDirection?: 'input' | 'output' | 'inout' | 'unknown';
 }
@@ -158,6 +192,8 @@ export const layoutModule = async (
   expand?: ExpandOptions,
   /** 展開コンテナへの埋め込み用レイアウト(境界ノードを点アンカーにする) */
   forEmbed = false,
+  /** ノードキー → 向き */
+  orientations?: Record<string, Orient>,
 ): Promise<LaidOutDiagram> => {
   const elk = new ELK();
   // セル名に ':' 等が含まれても安全に引けるよう、ID → メタ情報の対応を持つ
@@ -182,6 +218,10 @@ export const layoutModule = async (
       for (const [k, v] of Object.entries(symbolCtx.overrides ?? {})) {
         if (k.startsWith(prefix)) childOverrides[k.slice(prefix.length)] = v;
       }
+      const childOrientations: Record<string, Orient> = {};
+      for (const [k, v] of Object.entries(orientations ?? {})) {
+        if (k.startsWith(prefix)) childOrientations[k.slice(prefix.length)] = v;
+      }
       childDiagrams.set(
         cell.name,
         await layoutModule(
@@ -190,6 +230,7 @@ export const layoutModule = async (
           { ...symbolCtx, overrides: childOverrides },
           undefined,
           true,
+          childOrientations,
         ),
       );
     }
@@ -198,6 +239,7 @@ export const layoutModule = async (
   /** シンボル or 箱の ElkNode を作る */
   const buildPlainCell = (cell: Cell): ElkNode => {
     const styleKey = styleKeyOfCell(cell.name);
+    const orient = orientations?.[styleKey];
     const symbolDef = resolveSymbolFor(
       symbolCtx,
       styleKey,
@@ -210,20 +252,27 @@ export const layoutModule = async (
       name: cell.name,
       cellType: cell.type,
       symbol: symbolDef ?? undefined,
+      orient,
       label: resolveSymbol(cell.type).label,
     });
 
     if (symbolDef) {
-      // シンボルあり: サイズ・ピン座標をシンボル定義に固定する
+      // シンボルあり: サイズ・ピン座標をシンボル定義に固定し、向きを適用する
+      const rotated = (orient?.r ?? 0) % 180 !== 0;
+      const nodeW = rotated ? symbolDef.height : symbolDef.width;
+      const nodeH = rotated ? symbolDef.width : symbolDef.height;
       const ports: ElkPort[] = symbolDef.pins.map((pin) => {
         const id = portId(cell.name, pin.name);
         portNameById.set(id, pin.name);
-        return { id, x: pin.x - 1, y: pin.y - 1, width: 2, height: 2 };
+        const p = orient
+          ? orientPoint({ x: pin.x, y: pin.y }, symbolDef.width, symbolDef.height, orient)
+          : { x: pin.x, y: pin.y };
+        return { id, x: p.x - 1, y: p.y - 1, width: 2, height: 2 };
       });
       return {
         id: nodeId(cell.name),
-        width: symbolDef.width,
-        height: symbolDef.height,
+        width: nodeW,
+        height: nodeH,
         ports,
         layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
       };
@@ -238,20 +287,24 @@ export const layoutModule = async (
       maxPortNameLen * 2 * CHAR_W * 0.75 + 30,
     );
     const height = Math.max(40, Math.max(inputs.length, outputs.length) * PORT_PITCH + 16);
+    const rotated = (orient?.r ?? 0) % 180 !== 0;
     const ports: ElkPort[] = cell.ports.map((p) => {
       const id = portId(cell.name, p.name);
       portNameById.set(id, p.name);
+      const baseSide = p.direction === 'output' ? 'EAST' : 'WEST';
       return {
         id,
         width: 2,
         height: 2,
-        layoutOptions: { 'elk.port.side': p.direction === 'output' ? 'EAST' : 'WEST' },
+        layoutOptions: {
+          'elk.port.side': orient ? orientSide(baseSide, orient) : baseSide,
+        },
       };
     });
     return {
       id: nodeId(cell.name),
-      width,
-      height,
+      width: rotated ? height : width,
+      height: rotated ? width : height,
       ports,
       layoutOptions: { 'elk.portConstraints': 'FIXED_SIDE' },
     };
@@ -456,12 +509,21 @@ export const layoutModule = async (
     const meta = nodeMetaById.get(n.id);
     if (!meta) continue;
     // ELK のポート座標は矩形の左上なので、中心へ補正して返す
-    const ports: LaidOutPort[] = (n.ports ?? []).map((p) => ({
-      name: portNameById.get(p.id!) ?? '',
-      x: (p.x ?? 0) + (p.width ?? 0) / 2,
-      y: (p.y ?? 0) + (p.height ?? 0) / 2,
-      side: (p.x ?? 0) < (n.width ?? 0) / 2 ? ('west' as const) : ('east' as const),
-    }));
+    const ports: LaidOutPort[] = (n.ports ?? []).map((p) => {
+      const cx = (p.x ?? 0) + (p.width ?? 0) / 2;
+      const cy = (p.y ?? 0) + (p.height ?? 0) / 2;
+      const w = n.width ?? 0;
+      const h = n.height ?? 0;
+      // 最も近い辺をポートの向きとする
+      const dists: [number, LaidOutPort['side']][] = [
+        [cx, 'west'],
+        [w - cx, 'east'],
+        [cy, 'north'],
+        [h - cy, 'south'],
+      ];
+      dists.sort((a, b) => a[0] - b[0]);
+      return { name: portNameById.get(p.id!) ?? '', x: cx, y: cy, side: dists[0][1] };
+    });
     const base = { x: n.x ?? 0, y: n.y ?? 0, width: n.width ?? 0, height: n.height ?? 0, ports };
 
     if (meta.kind === 'boundary') {
@@ -484,6 +546,7 @@ export const layoutModule = async (
       name: meta.name,
       cellType: meta.cellType,
       symbol: meta.symbol,
+      orient: meta.orient,
       expanded: meta.kind === 'container' || undefined,
       label: meta.label,
     };

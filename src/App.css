@@ -71,6 +71,43 @@ body,
   position: relative;
 }
 
+.theme-panel {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 230px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 5;
+}
+
+.theme-panel input[type='number'] {
+  width: 60px;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+.theme-panel button {
+  padding: 3px 8px;
+  border: 1px solid #aaa;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.theme-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .prop-panel {
   position: absolute;
   top: 12px;
