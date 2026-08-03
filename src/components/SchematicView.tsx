@@ -1042,7 +1042,8 @@ export const DiagramContents = ({
         const labelOff = labelDragging
           ? widthLabelDrag!
           : (styles?.netWidthLabelOffsets?.[netKey]?.[routeKey] ?? { x: 0, y: 0 });
-        const base = pts[0];
+        // 幅数字の既定位置は経路の中間点
+        const base = pointAlong(pts, pathLength(pts) / 2).p;
 
         return (
           <g key={`marks:${edge.id}`}>
