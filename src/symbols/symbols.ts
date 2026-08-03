@@ -31,88 +31,88 @@ export interface SymbolDef {
 
 const AND: SymbolDef = {
   id: 'and',
-  width: 35,
-  height: 30,
-  shapes: [{ kind: 'path', d: 'M0,0 H20 A15,15 0 0 1 20,30 H0 Z' }],
+  width: 40,
+  height: 40,
+  shapes: [{ kind: 'path', d: 'M0,0 H20 A20,20 0 0 1 20,40 H0 Z' }],
   pins: [
-    { name: 'A', x: 0, y: 8, side: 'west' },
-    { name: 'B', x: 0, y: 22, side: 'west' },
-    { name: 'Y', x: 35, y: 15, side: 'east' },
+    { name: 'A', x: 0, y: 10, side: 'west' },
+    { name: 'B', x: 0, y: 30, side: 'west' },
+    { name: 'Y', x: 40, y: 20, side: 'east' },
   ],
 };
 
 const OR: SymbolDef = {
   id: 'or',
-  width: 35,
-  height: 30,
-  shapes: [{ kind: 'path', d: 'M0,0 Q12,15 0,30 Q18,30 35,15 Q18,0 0,0 Z' }],
+  width: 40,
+  height: 40,
+  shapes: [{ kind: 'path', d: 'M0,0 Q14,20 0,40 Q24,40 40,20 Q24,0 0,0 Z' }],
   pins: [
-    { name: 'A', x: 4, y: 8, side: 'west' },
-    { name: 'B', x: 4, y: 22, side: 'west' },
-    { name: 'Y', x: 35, y: 15, side: 'east' },
+    { name: 'A', x: 0, y: 10, side: 'west' },
+    { name: 'B', x: 0, y: 30, side: 'west' },
+    { name: 'Y', x: 40, y: 20, side: 'east' },
   ],
 };
 
 const XOR: SymbolDef = {
   id: 'xor',
-  width: 39,
-  height: 30,
+  width: 40,
+  height: 40,
   shapes: [
-    { kind: 'path', d: 'M0,0 Q12,15 0,30', fill: 'none' },
-    { kind: 'path', d: 'M4,0 Q16,15 4,30 Q22,30 39,15 Q22,0 4,0 Z' },
+    { kind: 'path', d: 'M0,0 Q14,20 0,40', fill: 'none' },
+    { kind: 'path', d: 'M5,0 Q19,20 5,40 Q26,40 40,20 Q26,0 5,0 Z' },
   ],
   pins: [
-    { name: 'A', x: 8, y: 8, side: 'west' },
-    { name: 'B', x: 8, y: 22, side: 'west' },
-    { name: 'Y', x: 39, y: 15, side: 'east' },
+    { name: 'A', x: 0, y: 10, side: 'west' },
+    { name: 'B', x: 0, y: 30, side: 'west' },
+    { name: 'Y', x: 40, y: 20, side: 'east' },
   ],
 };
 
 const NOT: SymbolDef = {
   id: 'not',
-  width: 32,
-  height: 30,
+  width: 30,
+  height: 20,
   shapes: [
-    { kind: 'path', d: 'M0,0 L24,15 L0,30 Z' },
-    { kind: 'circle', cx: 27, cy: 15, r: 3, fill: '#fff' },
+    { kind: 'path', d: 'M0,0 L22,10 L0,20 Z' },
+    { kind: 'circle', cx: 25, cy: 10, r: 3, fill: '#fff' },
   ],
   pins: [
-    { name: 'A', x: 0, y: 15, side: 'west' },
-    { name: 'Y', x: 30, y: 15, side: 'east' },
+    { name: 'A', x: 0, y: 10, side: 'west' },
+    { name: 'Y', x: 30, y: 10, side: 'east' },
   ],
 };
 
 const MUX: SymbolDef = {
   id: 'mux',
-  width: 26,
+  width: 30,
   height: 40,
   shapes: [
-    { kind: 'path', d: 'M0,0 L26,10 L26,30 L0,40 Z' },
-    { kind: 'text', x: 5, y: 10, text: '0', fontSize: 8 },
-    { kind: 'text', x: 5, y: 31, text: '1', fontSize: 8 },
+    { kind: 'path', d: 'M0,0 L30,10 L30,30 L0,40 Z' },
+    { kind: 'text', x: 5, y: 12, text: '0', fontSize: 8 },
+    { kind: 'text', x: 5, y: 32, text: '1', fontSize: 8 },
   ],
   pins: [
-    { name: 'A', x: 0, y: 8, side: 'west' },
-    { name: 'B', x: 0, y: 32, side: 'west' },
-    { name: 'S', x: 13, y: 35, side: 'south' },
-    { name: 'Y', x: 26, y: 20, side: 'east' },
+    { name: 'A', x: 0, y: 10, side: 'west' },
+    { name: 'B', x: 0, y: 30, side: 'west' },
+    { name: 'S', x: 20, y: 33, side: 'south' },
+    { name: 'Y', x: 30, y: 20, side: 'east' },
   ],
 };
 
 const DFF: SymbolDef = {
   id: 'dff',
-  width: 44,
-  height: 44,
+  width: 50,
+  height: 50,
   shapes: [
-    { kind: 'path', d: 'M0,0 H44 V44 H0 Z' },
-    { kind: 'path', d: 'M0,28 L8,33 L0,38', fill: 'none' },
-    { kind: 'text', x: 6, y: 10, text: 'D', fontSize: 9 },
-    { kind: 'text', x: 38, y: 10, text: 'Q', fontSize: 9, anchor: 'end' },
+    { kind: 'path', d: 'M0,0 H50 V50 H0 Z' },
+    { kind: 'path', d: 'M0,35 L8,40 L0,45', fill: 'none' },
+    { kind: 'text', x: 6, y: 13, text: 'D', fontSize: 9 },
+    { kind: 'text', x: 44, y: 13, text: 'Q', fontSize: 9, anchor: 'end' },
   ],
   pins: [
     { name: 'D', x: 0, y: 10, side: 'west' },
-    { name: 'CLK', x: 0, y: 33, side: 'west' },
-    { name: 'Q', x: 44, y: 10, side: 'east' },
+    { name: 'CLK', x: 0, y: 40, side: 'west' },
+    { name: 'Q', x: 50, y: 10, side: 'east' },
   ],
 };
 

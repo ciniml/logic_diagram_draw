@@ -137,7 +137,7 @@ export interface Orient {
 }
 
 /** 元サイズ w×h の枠内の点を向きに従って変換する(枠サイズも 90/270 で入替) */
-const orientPoint = (p: Point, w: number, h: number, o: Orient): Point => {
+export const orientPoint = (p: Point, w: number, h: number, o: Orient): Point => {
   let x = o.fx ? w - p.x : p.x;
   const y = p.y;
   switch (o.r ?? 0) {
@@ -194,6 +194,8 @@ export const layoutModule = async (
   forEmbed = false,
   /** ノードキー → 向き */
   orientations?: Record<string, Orient>,
+  /** 自動配置の結果をこのグリッドへ寄せる(2 パス目を interactive で実行) */
+  gridSnap?: number,
 ): Promise<LaidOutDiagram> => {
   const elk = new ELK();
   // セル名に ':' 等が含まれても安全に引けるよう、ID → メタ情報の対応を持つ
@@ -231,6 +233,7 @@ export const layoutModule = async (
           undefined,
           true,
           childOrientations,
+          gridSnap,
         ),
       );
     }
@@ -350,31 +353,37 @@ export const layoutModule = async (
   }
 
   for (const port of module.ports) {
+    const key = styleKeyOfModulePort(port.name);
+    const orient = orientations?.[key];
     // 埋め込み用レイアウトでは矢羽を描かないため、場所を取らない点アンカーにする
-    const width = forEmbed ? 1 : Math.max(30, port.name.length * CHAR_W + 16);
-    const height = forEmbed ? 1 : 22;
+    const baseW = forEmbed ? 1 : Math.max(30, port.name.length * CHAR_W + 16);
+    const baseH = forEmbed ? 1 : 22;
+    const rotated = (orient?.r ?? 0) % 180 !== 0;
     nodeMetaById.set(boundaryId(port.name), {
       kind: 'boundary',
-      key: styleKeyOfModulePort(port.name),
+      key,
       name: port.name,
       label: port.name,
+      orient,
       portDirection: port.direction,
     });
+    // 接続点: 入力は矢羽の先端(東)、出力は末尾の平らな辺(西)
+    const baseSide = port.direction === 'output' ? 'WEST' : 'EAST';
     children.push({
       id: boundaryId(port.name),
-      width,
-      height,
+      width: rotated ? baseH : baseW,
+      height: rotated ? baseW : baseH,
       ports: [
         {
           id: `${boundaryId(port.name)}:pin`,
           width: 2,
           height: 2,
           layoutOptions: {
-            'elk.port.side': port.direction === 'output' ? 'WEST' : 'EAST',
+            'elk.port.side': orient && !forEmbed ? orientSide(baseSide, orient) : baseSide,
           },
         },
       ],
-      ...(positions?.[styleKeyOfModulePort(port.name)] ?? {}),
+      ...(positions?.[key] ?? {}),
       layoutOptions: { 'elk.portConstraints': 'FIXED_SIDE' },
     });
   }
@@ -404,10 +413,10 @@ export const layoutModule = async (
       'elk.edgeRouting': 'ORTHOGONAL',
       // 同一ポートから出るエッジの経路を共有し、分岐点(junction)を得る
       'elk.layered.mergeEdges': 'true',
-      'elk.spacing.nodeNode': '25',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '45',
-      'elk.spacing.edgeNode': '12',
-      'elk.spacing.edgeEdge': '8',
+      'elk.spacing.nodeNode': '30',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '50',
+      'elk.spacing.edgeNode': '10',
+      'elk.spacing.edgeEdge': '10',
       'elk.padding': '[top=20,left=20,bottom=20,right=20]',
       ...(hasPositions ? INTERACTIVE_OPTS : {}),
     },
@@ -533,6 +542,7 @@ export const layoutModule = async (
         key: meta.key,
         kind: meta.portDirection === 'output' ? 'modulePortOut' : 'modulePortIn',
         name: meta.name,
+        orient: meta.orient,
         label: meta.label,
         ports: [],
       });
@@ -568,10 +578,59 @@ export const layoutModule = async (
     });
   }
 
-  return {
+  const diagramOut: LaidOutDiagram = {
     width: result.width ?? 0,
     height: result.height ?? 0,
     nodes,
     edges: laidOutEdges,
   };
+
+  // 自動配置(保存座標なし)のときは、後処理でノード座標をグリッドへ丸める。
+  // エッジは両端のズレ量が同じなら経路ごと平行移動し、異なる場合は端点のみ
+  // 直交性を保って追従させる(ELK interactive の再実行は座標を再正規化して
+  // しまい、グリッドに載らないため使わない)
+  if (!hasPositions && gridSnap && gridSnap > 0) {
+    const g = gridSnap;
+    const delta = new Map<string, Point>();
+    for (const n of diagramOut.nodes) {
+      if (n.key.includes('/')) continue;
+      delta.set(n.key, {
+        x: Math.round(n.x / g) * g - n.x,
+        y: Math.round(n.y / g) * g - n.y,
+      });
+    }
+    const deltaOf = (key: string): Point => {
+      const slash = key.indexOf('/');
+      return delta.get(slash < 0 ? key : key.slice(0, slash)) ?? { x: 0, y: 0 };
+    };
+    const moveEnd = (pts: Point[], atStart: boolean, d: Point) => {
+      if (pts.length < 2 || (d.x === 0 && d.y === 0)) return;
+      const idx = atStart ? 0 : pts.length - 1;
+      const nb = atStart ? 1 : pts.length - 2;
+      const p = pts[idx];
+      const np = { x: p.x + d.x, y: p.y + d.y };
+      if (Math.abs(pts[nb].y - p.y) < 0.5) pts[nb] = { x: pts[nb].x, y: np.y };
+      else if (Math.abs(pts[nb].x - p.x) < 0.5) pts[nb] = { x: np.x, y: pts[nb].y };
+      pts[idx] = np;
+    };
+    for (const n of diagramOut.nodes) {
+      const d = deltaOf(n.key);
+      n.x += d.x;
+      n.y += d.y;
+    }
+    for (const e of diagramOut.edges) {
+      const df = deltaOf(e.from.nodeKey);
+      const dt = deltaOf(e.to.nodeKey);
+      if (df.x === dt.x && df.y === dt.y) {
+        e.sections = e.sections.map((pts) => pts.map((p) => ({ x: p.x + df.x, y: p.y + df.y })));
+        e.junctionPoints = e.junctionPoints?.map((p) => ({ x: p.x + df.x, y: p.y + df.y }));
+        continue;
+      }
+      if (e.sections.length > 0) {
+        moveEnd(e.sections[0], true, df);
+        moveEnd(e.sections[e.sections.length - 1], false, dt);
+      }
+    }
+  }
+  return diagramOut;
 };

@@ -76,6 +76,10 @@ export interface DiagramTheme {
   nodeStrokeWidth?: number;
   edgeColor?: string;
   edgeWidth?: number;
+  /** 入力ポートノード(矢羽)の塗り */
+  portInFillColor?: string;
+  /** 出力ポートノード(矢羽)の塗り */
+  portOutFillColor?: string;
 }
 
 export interface StyleDoc {

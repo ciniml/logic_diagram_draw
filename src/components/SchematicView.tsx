@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { EdgeNodeRef, LaidOutDiagram, LaidOutEdge, LaidOutNode, Point } from '../layout/layout';
+import { orientPoint, type EdgeNodeRef, type LaidOutDiagram, type LaidOutEdge, type LaidOutNode, type Point } from '../layout/layout';
 
 export type Selection = { kind: 'node'; keys: string[] } | { kind: 'net'; key: string } | null;
 
@@ -46,6 +46,8 @@ export interface DiagramStyles {
     nodeStrokeWidth?: number;
     edgeColor?: string;
     edgeWidth?: number;
+    portInFillColor?: string;
+    portOutFillColor?: string;
   };
 }
 
@@ -56,6 +58,8 @@ export interface ResolvedTheme {
   nodeStrokeWidth: number;
   edgeColor: string;
   edgeWidth: number;
+  portInFill: string;
+  portOutFill: string;
 }
 
 export const resolveTheme = (theme?: DiagramStyles['theme']): ResolvedTheme => ({
@@ -64,6 +68,8 @@ export const resolveTheme = (theme?: DiagramStyles['theme']): ResolvedTheme => (
   nodeStrokeWidth: theme?.nodeStrokeWidth ?? 1.5,
   edgeColor: theme?.edgeColor ?? '#2266aa',
   edgeWidth: theme?.edgeWidth ?? 1.2,
+  portInFill: theme?.portInFillColor ?? '#e8f1fb',
+  portOutFill: theme?.portOutFillColor ?? '#fbeee8',
 });
 
 /** ウェイポイントドラッグ中の一時状態 */
@@ -657,30 +663,33 @@ const ModulePortBody = ({
   theme: ResolvedTheme;
 }) => {
   const isInput = node.kind === 'modulePortIn';
-  const w = node.width;
-  const h = node.height;
-  // 入力は右向き矢羽、出力は左側が凹んだ矢羽
-  const points = isInput
-    ? `0,0 ${w - 8},0 ${w},${h / 2} ${w - 8},${h} 0,${h}`
-    : `8,0 ${w},0 ${w},${h} 8,${h} 0,${h / 2}`;
+  const o = node.orient ?? {};
+  const rotated = (o.r ?? 0) % 180 !== 0;
+  // 元(未回転)フレームの寸法
+  const w0 = rotated ? node.height : node.width;
+  const h0 = rotated ? node.width : node.height;
+  // 入出力とも右向きの矢羽。入力は先端(東)、出力は末尾の平らな辺(西)が接続点
+  const base: Point[] = [
+    { x: 0, y: 0 },
+    { x: w0 - 8, y: 0 },
+    { x: w0, y: h0 / 2 },
+    { x: w0 - 8, y: h0 },
+    { x: 0, y: h0 },
+  ];
+  const pts = base.map((p) => orientPoint(p, w0, h0, o));
+  const points = pts.map((p) => `${p.x},${p.y}`).join(' ');
+  // ラベルは回転させず、最終フレームの中心に置く(未回転時は光学中心)
+  const cx = o.r || o.fx ? node.width / 2 : (w0 - 8) / 2;
+  const cy = node.height / 2;
   return (
     <>
       <polygon
         points={points}
-        fill={fill ?? (isInput ? '#e8f1fb' : '#fbeee8')}
+        fill={fill ?? (isInput ? theme.portInFill : theme.portOutFill)}
         stroke={selected ? SELECT_COLOR : theme.nodeStroke}
         strokeWidth={selected ? theme.nodeStrokeWidth + 1 : theme.nodeStrokeWidth}
       />
-      {/* 矢羽の先端 8px を除いた光学中心に置き、dy でベースラインを中央へ。
-          ポート名そのものなので位置は固定(ドラッグ対象にしない) */}
-      <text
-        x={isInput ? (w - 8) / 2 : (w + 8) / 2}
-        y={h / 2}
-        dy="0.35em"
-        textAnchor="middle"
-        fontSize={11}
-        fill="#222"
-      >
+      <text x={cx} y={cy} dy="0.35em" textAnchor="middle" fontSize={11} fill="#222">
         {label ?? node.label}
       </text>
     </>
@@ -755,12 +764,17 @@ export const DiagramContents = ({
       const port = node.ports.find((p) => p.name === ref.port);
       return port ? { x: pos.x + port.x, y: pos.y + port.y } : null;
     }
-    // 境界ポートのピンは矢羽の先端(入力: 右端 / 出力: 左端)。
+    // 境界ポートのピン: 入力は矢羽の先端(東)、出力は末尾(西)。向きを反映する。
     // 埋め込みの点アンカー(hidden)は中心
     if (node.hidden) return { x: pos.x + node.width / 2, y: pos.y + node.height / 2 };
-    return node.kind === 'modulePortIn'
-      ? { x: pos.x + node.width, y: pos.y + node.height / 2 }
-      : { x: pos.x, y: pos.y + node.height / 2 };
+    const o = node.orient ?? {};
+    const rotated = (o.r ?? 0) % 180 !== 0;
+    const w0 = rotated ? node.height : node.width;
+    const h0 = rotated ? node.width : node.height;
+    const basePin =
+      node.kind === 'modulePortIn' ? { x: w0, y: h0 / 2 } : { x: 0, y: h0 / 2 };
+    const p = orientPoint(basePin, w0, h0, o);
+    return { x: pos.x + p.x, y: pos.y + p.y };
   };
 
   /** 表示中の経路点列(手動経路があればそれを優先) */
@@ -1383,9 +1397,14 @@ export const SchematicView = ({
         return port ? { x: node.x + port.x, y: node.y + port.y } : null;
       }
       if (node.hidden) return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
-      return node.kind === 'modulePortIn'
-        ? { x: node.x + node.width, y: node.y + node.height / 2 }
-        : { x: node.x, y: node.y + node.height / 2 };
+      const o = node.orient ?? {};
+      const rotated = (o.r ?? 0) % 180 !== 0;
+      const w0 = rotated ? node.height : node.width;
+      const h0 = rotated ? node.width : node.height;
+      const basePin =
+        node.kind === 'modulePortIn' ? { x: w0, y: h0 / 2 } : { x: 0, y: h0 / 2 };
+      const p = orientPoint(basePin, w0, h0, o);
+      return { x: node.x + p.x, y: node.y + p.y };
     },
     [nodeByKey],
   );

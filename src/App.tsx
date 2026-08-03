@@ -181,6 +181,7 @@ export default function App() {
       netlist ? { modules: netlist.modules, expandedKeys, portPositions } : undefined,
       false,
       orientations,
+      grid.snap ? grid.size : undefined,
     )
       .then((d) => {
         if (!cancelled) setDiagram(d);
@@ -191,7 +192,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [netlist, moduleName, styleDoc, symbolCtx]);
+  }, [netlist, moduleName, styleDoc, symbolCtx, grid.snap, grid.size]);
 
   const diagramStyles = useMemo<DiagramStyles>(() => {
     const nodes = getModuleNodes(styleDoc, moduleName) ?? {};
@@ -831,6 +832,22 @@ export default function App() {
               />
             </label>
             <label className="prop-row">
+              入力ポート塗り
+              <input
+                type="color"
+                value={styleDoc.theme?.portInFillColor ?? '#e8f1fb'}
+                onChange={(e) => setTheme({ portInFillColor: e.target.value })}
+              />
+            </label>
+            <label className="prop-row">
+              出力ポート塗り
+              <input
+                type="color"
+                value={styleDoc.theme?.portOutFillColor ?? '#fbeee8'}
+                onChange={(e) => setTheme({ portOutFillColor: e.target.value })}
+              />
+            </label>
+            <label className="prop-row">
               エッジ色
               <input
                 type="color"
@@ -951,7 +968,7 @@ export default function App() {
                 経路をリセット
               </button>
             )}
-            {selectedCell && !selectionExpanded && (
+            {singleNodeKey !== null && !selectionExpanded && (
               <div className="prop-row">
                 向き
                 <span>
