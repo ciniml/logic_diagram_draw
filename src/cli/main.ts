@@ -11,7 +11,7 @@ import { basename } from 'node:path';
 import { createDefaultGenerators, createDefaultRegistry } from '../netlist/registry';
 import type { Netlist } from '../netlist/model';
 import { layoutModule } from '../layout/layout';
-import { emptyStyleDoc, parseStyleDoc, renameModuleNodes, type StyleDoc } from '../style/styleDoc';
+import { emptyStyleDoc, parseStyleDoc, renameModuleStyles, type StyleDoc } from '../style/styleDoc';
 import { getModuleNodes } from '../style/styleDoc';
 import { reconcileStyle } from '../style/reconcile';
 import { diagramStylesFromStyle, layoutInputsFromStyle } from '../style/toDiagram';
@@ -104,7 +104,7 @@ export const runCli = async (argv: string[]): Promise<void> => {
   let rec = reconcileStyle(module, getModuleNodes(styleDoc, moduleName) ?? {});
   if (rec.recovered.length > 0) {
     process.stderr.write(`改名セルの配置を ${rec.recovered.length} 件復旧しました\n`);
-    styleDoc = renameModuleNodes(styleDoc, moduleName, rec.recovered);
+    styleDoc = renameModuleStyles(styleDoc, moduleName, rec.recovered);
     rec = reconcileStyle(module, getModuleNodes(styleDoc, moduleName) ?? {});
   }
   for (const key of rec.orphans) {

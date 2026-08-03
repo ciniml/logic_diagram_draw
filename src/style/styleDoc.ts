@@ -178,22 +178,109 @@ export const withModuleGroups = (
   };
 };
 
-/** 復旧された改名(from → to)をスタイル文書のキーへ反映した新しい文書を返す */
-export const renameModuleNodes = (
+/**
+ * キー文字列中のセル名を境界を考慮して置換する。
+ * セル名はネット関連キーの中に区切り文字付きで埋まる:
+ * - エッジ識別子: `<セル名>.<ポート>-><セル名>.<ポート>`
+ * - 無名ネットのキー(エッジ ID): `c:<セル名>:<ポート>->...`
+ * - Yosys 自動ネット名: `<セル名>_Y` など
+ * - 展開内部ノード: `<セル名>/<内部キー>`
+ * 別セル名の部分文字列(例: "add" と "add2")を誤置換しないよう、
+ * 前後が区切り文字(または端)である出現のみ置換する。
+ */
+const renameInKey = (key: string, from: string, to: string): string => {
+  const beforeOk = (c: string) => c === '' || c === ':' || c === '>' || c === '/';
+  const afterOk = (c: string) =>
+    c === '' || c === '.' || c === ':' || c === '_' || c === '-' || c === '/';
+  let out = '';
+  let i = 0;
+  while (i < key.length) {
+    const idx = key.indexOf(from, i);
+    if (idx === -1) {
+      out += key.slice(i);
+      break;
+    }
+    const before = idx === 0 ? '' : key[idx - 1];
+    const after = idx + from.length >= key.length ? '' : key[idx + from.length];
+    if (beforeOk(before) && afterOk(after)) {
+      out += key.slice(i, idx) + to;
+      i = idx + from.length;
+    } else {
+      out += key.slice(i, idx + 1);
+      i = idx + 1;
+    }
+  }
+  return out;
+};
+
+const renameKeysDeep = <T>(
+  map: Record<string, T> | undefined,
+  renames: { from: string; to: string }[],
+): Record<string, T> | undefined => {
+  if (!map) return map;
+  const out: Record<string, T> = {};
+  for (const [key, value] of Object.entries(map)) {
+    let renamed = key;
+    for (const { from, to } of renames) renamed = renameInKey(renamed, from, to);
+    out[renamed] = value;
+  }
+  return out;
+};
+
+/** 復旧された改名(from → to)をスタイル文書の全キーへ反映した新しい文書を返す */
+export const renameModuleStyles = (
   doc: StyleDoc,
   moduleName: string,
   renames: { from: string; to: string }[],
 ): StyleDoc => {
-  const nodes = { ...doc.modules[moduleName]?.nodes };
-  for (const { from, to } of renames) {
-    if (from in nodes) {
-      nodes[to] = nodes[from];
-      delete nodes[from];
+  const mod = doc.modules[moduleName];
+  const nodes: Record<string, NodeStyle> = {};
+  for (const [key, style] of Object.entries(mod?.nodes ?? {})) {
+    // 完全一致(セル・境界ポート)に加え、展開内部キー("親/子")の親名も追従する
+    let renamed = key;
+    for (const { from, to } of renames) {
+      if (renamed === from) renamed = to;
+      else if (renamed.startsWith(`${from}/`)) renamed = `${to}${renamed.slice(from.length)}`;
+    }
+    nodes[renamed] = style;
+  }
+
+  // ネットスタイル: キー(無名ネットのエッジ ID・Yosys 自動ネット名)と、
+  // routes / widthLabels / busMarks のエッジ識別子に埋まるセル名を追従する
+  let nets: Record<string, NetStyle> | undefined;
+  if (mod?.nets) {
+    nets = {};
+    for (const [key, style] of Object.entries(renameKeysDeep(mod.nets, renames) ?? {})) {
+      nets[key] = {
+        ...style,
+        routes: renameKeysDeep(style.routes, renames),
+        widthLabels: renameKeysDeep(style.widthLabels, renames),
+        busMarks: renameKeysDeep(style.busMarks, renames),
+      };
     }
   }
+
+  // グループのメンバーはノードキーの列
+  let groups: Record<string, GroupStyle> | undefined;
+  if (mod?.groups) {
+    groups = {};
+    for (const [gid, g] of Object.entries(mod.groups)) {
+      groups[gid] = {
+        ...g,
+        nodes: g.nodes.map((n) => {
+          for (const { from, to } of renames) {
+            if (n === from) return to;
+            if (n.startsWith(`${from}/`)) return `${to}${n.slice(from.length)}`;
+          }
+          return n;
+        }),
+      };
+    }
+  }
+
   return {
     ...doc,
-    modules: { ...doc.modules, [moduleName]: { ...doc.modules[moduleName], nodes } },
+    modules: { ...doc.modules, [moduleName]: { ...mod, nodes, nets, groups } },
   };
 };
 

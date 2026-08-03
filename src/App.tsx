@@ -23,7 +23,7 @@ import {
   getModuleNodes,
   withModuleGroups,
   parseStyleDoc,
-  renameModuleNodes,
+  renameModuleStyles,
   serializeStyleDoc,
   withModuleNodes,
   withNetStyle,
@@ -156,7 +156,7 @@ export default function App() {
     );
     if (recovered.length > 0) {
       // 改名セルを復旧できたら文書側のキーも新名へ移行(再レンダで再レイアウトされる)
-      setStyleDoc((prev) => renameModuleNodes(prev, moduleName, recovered));
+      setStyleDoc((prev) => renameModuleStyles(prev, moduleName, recovered));
       setNotice(`改名セルの配置を ${recovered.length} 件復旧しました`);
       return;
     }
