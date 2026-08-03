@@ -254,18 +254,25 @@ export default function App() {
     [moduleName],
   );
 
+  /** 選択中ノードのうち 1 つでも名前非表示なら true */
   const selectionLabelHidden =
-    singleNodeKey !== null &&
-    (getModuleNodes(styleDoc, moduleName)?.[singleNodeKey]?.hideLabel ?? false);
+    selection?.kind === 'node' &&
+    selection.keys.some(
+      (key) => getModuleNodes(styleDoc, moduleName)?.[key]?.hideLabel ?? false,
+    );
 
   const setSelectionLabelHidden = useCallback(
     (hidden: boolean) => {
-      if (singleNodeKey === null) return;
-      setStyleDoc((prev) =>
-        withNodeStyle(prev, moduleName, singleNodeKey, { hideLabel: hidden || undefined }),
-      );
+      if (selection?.kind !== 'node') return;
+      setStyleDoc((prev) => {
+        let doc = prev;
+        for (const key of selection.keys) {
+          doc = withNodeStyle(doc, moduleName, key, { hideLabel: hidden || undefined });
+        }
+        return doc;
+      });
     },
-    [singleNodeKey, moduleName],
+    [selection, moduleName],
   );
 
   /** コンテナポート名ラベル位置の確定(null で既定位置へリセット) */
@@ -698,7 +705,7 @@ export default function App() {
                 {selectionGroupId ? 'グループ解除' : 'グループ化'}
               </button>
             )}
-            {singleNodeKey !== null && (
+            {selection.kind === 'node' && (
               <label className="prop-row">
                 名前を表示
                 <input
