@@ -36,6 +36,8 @@ export interface NodeStyle {
   expanded?: boolean;
   /** ポート名ラベルの位置オフセット(ポート基準・ノード相対) */
   portLabelOffsets?: Record<string, { x: number; y: number }>;
+  /** 展開コンテナの境界ポート位置(辺に沿った座標、コンテナ相対) */
+  portPositions?: Record<string, number>;
   hint?: CellHint;
 }
 

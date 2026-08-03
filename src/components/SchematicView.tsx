@@ -78,6 +78,10 @@ interface Handlers {
   ) => void;
   /** コンテナポート名ラベルのダブルクリック(位置リセット) */
   onPortLabelDoubleClick?: (node: LaidOutNode, portName: string) => void;
+  /** コンテナ境界ポートのドラッグ開始 */
+  onPortPointerDown?: (node: LaidOutNode, portName: string, e: React.PointerEvent<SVGElement>) => void;
+  /** コンテナ境界ポートのダブルクリック(自動位置へ) */
+  onPortDoubleClick?: (node: LaidOutNode, portName: string) => void;
   /** 選択中エッジ上での押下(ウェイポイント新規作成) */
   onEdgePointerDown?: (
     edge: LaidOutEdge,
@@ -356,18 +360,50 @@ const ContainerPorts = ({
   portLabelOffsets,
   draggingPort,
   portLabelHandlers,
+  portPosDragY,
+  onPortPointerDown,
+  onPortDoubleClick,
 }: {
   node: LaidOutNode;
   portLabelOffsets?: Record<string, Point>;
   draggingPort?: string;
   portLabelHandlers?: (portName: string) => LabelHandlers | undefined;
+  /** ドラッグ中のポート名 → 一時 y */
+  portPosDragY?: { port: string; y: number };
+  onPortPointerDown?: (node: LaidOutNode, portName: string, e: React.PointerEvent<SVGElement>) => void;
+  onPortDoubleClick?: (node: LaidOutNode, portName: string) => void;
 }) => (
   <>
     {node.ports.map((p) => {
       const off = portLabelOffsets?.[p.name] ?? { x: 0, y: 0 };
+      const ghostY = portPosDragY?.port === p.name ? portPosDragY.y : undefined;
       return (
         <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
           <circle r={2} fill="#333" />
+          {onPortPointerDown && (
+            // つかみやすいよう透明の大きめ円をヒット領域にする
+            <circle
+              r={6}
+              fill="transparent"
+              style={{ cursor: 'ns-resize' }}
+              onPointerDown={(e) => onPortPointerDown(node, p.name, e)}
+              onDoubleClick={onPortDoubleClick ? () => onPortDoubleClick(node, p.name) : undefined}
+            />
+          )}
+          {ghostY !== undefined && (
+            <>
+              <line
+                x1={0}
+                y1={0}
+                x2={0}
+                y2={ghostY - p.y}
+                stroke="#999"
+                strokeWidth={0.8}
+                strokeDasharray="3 2"
+              />
+              <circle cy={ghostY - p.y} r={3} fill="none" stroke="#e6631c" strokeWidth={1.5} />
+            </>
+          )}
           {draggingPort === p.name && (
             <LeaderLine
               from={{ x: (p.side === 'west' ? 4 : -4) + off.x, y: -4 + off.y }}
@@ -448,12 +484,15 @@ export const DiagramContents = ({
   onNodeDoubleClick,
   labelDrag,
   portLabelDrag,
+  portPosDrag,
   widthLabelDrag,
   onEdgeClick,
   onLabelPointerDown,
   onLabelDoubleClick,
   onPortLabelPointerDown,
   onPortLabelDoubleClick,
+  onPortPointerDown,
+  onPortDoubleClick,
   onEdgePointerDown,
   onWaypointPointerDown,
   onWaypointDoubleClick,
@@ -471,6 +510,8 @@ export const DiagramContents = ({
   labelDrag?: { key: string; x: number; y: number } | null;
   /** ドラッグ中ポート名ラベルの一時オフセット */
   portLabelDrag?: { key: string; port: string; x: number; y: number } | null;
+  /** ドラッグ中コンテナポートの一時位置 */
+  portPosDrag?: { key: string; port: string; y: number } | null;
   /** ドラッグ中ビット幅数字の一時オフセット */
   widthLabelDrag?: { netKey: string; routeKey: string; x: number; y: number } | null;
 } & Handlers) => {
@@ -752,6 +793,13 @@ export const DiagramContents = ({
                 portLabelOffsets={offsets}
                 draggingPort={portLabelDrag?.key === node.key ? portLabelDrag.port : undefined}
                 portLabelHandlers={handlers}
+                portPosDragY={
+                  portPosDrag?.key === node.key
+                    ? { port: portPosDrag.port, y: portPosDrag.y }
+                    : undefined
+                }
+                onPortPointerDown={onPortPointerDown}
+                onPortDoubleClick={onPortDoubleClick}
               />
             </g>
           );
@@ -838,6 +886,7 @@ export const SchematicView = ({
   onRouteChanged,
   onLabelMoved,
   onPortLabelMoved,
+  onPortMoved,
   onWidthLabelMoved,
 }: {
   diagram: LaidOutDiagram;
@@ -856,6 +905,8 @@ export const SchematicView = ({
   onLabelMoved?: (key: string, offset: Point | null) => void;
   /** コンテナポート名ラベル位置の確定(null でリセット) */
   onPortLabelMoved?: (key: string, portName: string, offset: Point | null) => void;
+  /** コンテナ境界ポート位置の確定(辺に沿った座標。null で自動位置へ) */
+  onPortMoved?: (key: string, portName: string, y: number | null) => void;
   /** ビット幅数字位置の確定(null でリセット) */
   onWidthLabelMoved?: (netKey: string, routeKey: string, offset: Point | null) => void;
 }) => {
@@ -868,6 +919,11 @@ export const SchematicView = ({
     key: string;
     port: string;
     x: number;
+    y: number;
+  } | null>(null);
+  const [portPosDrag, setPortPosDrag] = useState<{
+    key: string;
+    port: string;
     y: number;
   } | null>(null);
   const [widthLabelDrag, setWidthLabelDrag] = useState<{
@@ -906,6 +962,13 @@ export const SchematicView = ({
     startY: number;
     origX: number;
     origY: number;
+  } | null>(null);
+  const portPosState = useRef<{
+    key: string;
+    port: string;
+    startY: number;
+    origY: number;
+    maxY: number;
   } | null>(null);
   const widthLabelState = useRef<{
     netKey: string;
@@ -1078,6 +1141,28 @@ export const SchematicView = ({
     [onPortLabelMoved],
   );
 
+  const onPortPointerDown = useCallback(
+    (node: LaidOutNode, portName: string, e: React.PointerEvent<SVGElement>) => {
+      if (!onPortMoved) return;
+      e.stopPropagation();
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      const port = node.ports.find((p) => p.name === portName);
+      portPosState.current = {
+        key: node.key,
+        port: portName,
+        startY: e.clientY,
+        origY: port?.y ?? 0,
+        maxY: node.height - 4,
+      };
+    },
+    [onPortMoved],
+  );
+
+  const onPortDoubleClick = useCallback(
+    (node: LaidOutNode, portName: string) => onPortMoved?.(node.key, portName, null),
+    [onPortMoved],
+  );
+
   const onWidthLabelPointerDown = useCallback(
     (edge: LaidOutEdge, e: React.PointerEvent<SVGTextElement>) => {
       if (!onWidthLabelMoved) return;
@@ -1191,6 +1276,13 @@ export const SchematicView = ({
         });
         return;
       }
+      const ppos = portPosState.current;
+      if (ppos) {
+        const raw = ppos.origY + (e.clientY - ppos.startY) / view.scale;
+        const y = Math.max(4, Math.min(ppos.maxY, e.altKey ? raw : snapValue(raw)));
+        setPortPosDrag({ key: ppos.key, port: ppos.port, y });
+        return;
+      }
       const plbl = portLabelState.current;
       if (plbl) {
         setPortLabelDrag({
@@ -1253,6 +1345,17 @@ export const SchematicView = ({
         }
         widthLabelState.current = null;
         setWidthLabelDrag(null);
+        return;
+      }
+      const ppos = portPosState.current;
+      if (ppos) {
+        if (Math.abs(e.clientY - ppos.startY) > 2) {
+          const raw = ppos.origY + (e.clientY - ppos.startY) / view.scale;
+          const y = Math.max(4, Math.min(ppos.maxY, e.altKey ? raw : snapValue(raw)));
+          onPortMoved?.(ppos.key, ppos.port, y);
+        }
+        portPosState.current = null;
+        setPortPosDrag(null);
         return;
       }
       const plbl = portLabelState.current;
@@ -1340,14 +1443,16 @@ export const SchematicView = ({
       panState.current = null;
       labelState.current = null;
       portLabelState.current = null;
+      portPosState.current = null;
       widthLabelState.current = null;
       setWpDrag(null);
       setDragPos(null);
       setLabelDrag(null);
       setPortLabelDrag(null);
+      setPortPosDrag(null);
       setWidthLabelDrag(null);
     },
-    [diagram.nodes, groupOfNode, onLabelMoved, onNodesMoved, onPortLabelMoved, onRouteChanged, onSelect, onWidthLabelMoved, selection, snapValue, view.scale],
+    [diagram.nodes, groupOfNode, onLabelMoved, onNodesMoved, onPortLabelMoved, onPortMoved, onRouteChanged, onSelect, onWidthLabelMoved, selection, snapValue, view.scale],
   );
 
   const onEdgeClick = useCallback(
@@ -1399,6 +1504,7 @@ export const SchematicView = ({
           wpDrag={wpDrag}
           labelDrag={labelDrag}
           portLabelDrag={portLabelDrag}
+          portPosDrag={portPosDrag}
           widthLabelDrag={widthLabelDrag}
           onNodePointerDown={onNodePointerDown}
           onNodeDoubleClick={onCellDoubleClick}
@@ -1407,6 +1513,8 @@ export const SchematicView = ({
           onLabelDoubleClick={onLabelMoved ? onLabelDoubleClick : undefined}
           onPortLabelPointerDown={onPortLabelMoved ? onPortLabelPointerDown : undefined}
           onPortLabelDoubleClick={onPortLabelMoved ? onPortLabelDoubleClick : undefined}
+          onPortPointerDown={onPortMoved ? onPortPointerDown : undefined}
+          onPortDoubleClick={onPortMoved ? onPortDoubleClick : undefined}
           onWidthLabelPointerDown={onWidthLabelMoved ? onWidthLabelPointerDown : undefined}
           onWidthLabelDoubleClick={onWidthLabelMoved ? onWidthLabelDoubleClick : undefined}
           onEdgePointerDown={onRouteChanged ? onEdgePointerDown : undefined}

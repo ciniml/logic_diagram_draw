@@ -159,17 +159,22 @@ export default function App() {
       return;
     }
     setOrphans(orphans);
+    const nodeStyles = getModuleNodes(styleDoc, moduleName) ?? {};
     const expandedKeys = new Set(
-      Object.entries(getModuleNodes(styleDoc, moduleName) ?? {})
+      Object.entries(nodeStyles)
         .filter(([, st]) => st.expanded)
         .map(([key]) => key),
     );
+    const portPositions: Record<string, Record<string, number>> = {};
+    for (const [key, st] of Object.entries(nodeStyles)) {
+      if (st.portPositions) portPositions[key] = st.portPositions;
+    }
     let cancelled = false;
     layoutModule(
       module,
       positions,
       symbolCtx,
-      netlist ? { modules: netlist.modules, expandedKeys } : undefined,
+      netlist ? { modules: netlist.modules, expandedKeys, portPositions } : undefined,
     )
       .then((d) => {
         if (!cancelled) setDiagram(d);
@@ -295,6 +300,21 @@ export default function App() {
         else delete offsets[portName];
         return withNodeStyle(prev, moduleName, key, {
           portLabelOffsets: Object.keys(offsets).length > 0 ? offsets : undefined,
+        });
+      });
+    },
+    [moduleName],
+  );
+
+  /** コンテナ境界ポート位置の確定(null で自動位置へリセット) */
+  const onPortMoved = useCallback(
+    (key: string, portName: string, y: number | null) => {
+      setStyleDoc((prev) => {
+        const positions = { ...getModuleNodes(prev, moduleName)?.[key]?.portPositions };
+        if (y !== null) positions[portName] = y;
+        else delete positions[portName];
+        return withNodeStyle(prev, moduleName, key, {
+          portPositions: Object.keys(positions).length > 0 ? positions : undefined,
         });
       });
     },
@@ -724,6 +744,7 @@ export default function App() {
             onRouteChanged={onRouteChanged}
             onLabelMoved={onLabelMoved}
             onPortLabelMoved={onPortLabelMoved}
+            onPortMoved={onPortMoved}
             onWidthLabelMoved={onWidthLabelMoved}
           />
         ) : (

@@ -96,6 +96,8 @@ export interface ExpandOptions {
   modules: Record<string, Module>;
   /** 展開するセルのスタイルキー(トップレベルのインスタンス名) */
   expandedKeys: ReadonlySet<string>;
+  /** コンテナ境界ポートの手動位置(セルキー → ポート名 → 辺に沿った座標) */
+  portPositions?: Record<string, Record<string, number>>;
 }
 
 const PORT_PITCH = 16;
@@ -259,12 +261,14 @@ export const layoutModule = async (
       cellType: cell.type,
       label: cell.type,
     });
+    const manual = expand?.portPositions?.[styleKeyOfCell(cell.name)];
     const ports: ElkPort[] = cell.ports.map((p) => {
       const id = portId(cell.name, p.name);
       portNameById.set(id, p.name);
-      // 子図の境界矢羽ノードの高さに合わせてポートを置く
+      // 手動位置があればそれを、なければ子図の境界矢羽ノードの高さに合わせる
       const bnode = cd.nodes.find((n) => n.key === styleKeyOfModulePort(p.name));
-      const py = bnode ? bnode.y + bnode.height / 2 + CONTAINER_HEADER : height / 2;
+      const auto = bnode ? bnode.y + bnode.height / 2 + CONTAINER_HEADER : height / 2;
+      const py = Math.max(4, Math.min(height - 4, manual?.[p.name] ?? auto));
       const px = p.direction === 'output' ? width : 0;
       return { id, x: px - 1, y: py - 1, width: 2, height: 2 };
     });
