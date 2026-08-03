@@ -30,6 +30,8 @@ export interface NodeStyle {
   label?: string;
   /** ラベルの位置オフセット(既定位置からの相対) */
   labelOffset?: { x: number; y: number };
+  /** 下位モジュールの内部を図中に展開表示する */
+  expanded?: boolean;
   hint?: CellHint;
 }
 
@@ -43,9 +45,16 @@ export interface NetStyle {
   routes?: Record<string, { x: number; y: number }[]>;
 }
 
+/** ノードの視覚的グループ */
+export interface GroupStyle {
+  label?: string;
+  nodes: string[];
+}
+
 export interface ModuleStyle {
   nodes: Record<string, NodeStyle>;
   nets?: Record<string, NetStyle>;
+  groups?: Record<string, GroupStyle>;
 }
 
 export interface StyleDoc {
@@ -118,6 +127,27 @@ export const withNetStyle = (
         nodes: mod?.nodes ?? {},
         nets: { ...mod?.nets, [netKey]: { ...mod?.nets?.[netKey], ...patch } },
       },
+    },
+  };
+};
+
+export const getModuleGroups = (
+  doc: StyleDoc,
+  moduleName: string,
+): Record<string, GroupStyle> | undefined => doc.modules[moduleName]?.groups;
+
+/** グループ一覧をまるごと置き換えた新しい文書を返す */
+export const withModuleGroups = (
+  doc: StyleDoc,
+  moduleName: string,
+  groups: Record<string, GroupStyle> | undefined,
+): StyleDoc => {
+  const mod = doc.modules[moduleName];
+  return {
+    ...doc,
+    modules: {
+      ...doc.modules,
+      [moduleName]: { ...mod, nodes: mod?.nodes ?? {}, groups },
     },
   };
 };

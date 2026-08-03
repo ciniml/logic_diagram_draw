@@ -27,6 +27,8 @@ export interface DiagramStyles {
   netRoutes?: Record<string, Record<string, Point[]>>;
   /** ノードキー → ラベル位置オフセット */
   nodeLabelOffsets?: Record<string, Point>;
+  /** グループ ID → メンバーノードキー */
+  groups?: Record<string, { label?: string; nodes: string[] }>;
 }
 
 /** ウェイポイントドラッグ中の一時状態 */
@@ -220,6 +222,63 @@ const SymbolBody = ({
   );
 };
 
+/** 展開表示コンテナ(内部ノードは別途描画される) */
+const ContainerBody = ({
+  node,
+  fill,
+  label,
+  labelOffset,
+  selected,
+  labelHandlers,
+}: {
+  node: LaidOutNode;
+  fill?: string;
+  label?: string;
+  labelOffset: Point;
+  selected: boolean;
+  labelHandlers?: LabelHandlers;
+}) => (
+  <>
+    <rect
+      width={node.width}
+      height={node.height}
+      fill={fill ?? '#f7f9fb'}
+      stroke={selected ? SELECT_COLOR : '#667'}
+      strokeWidth={selected ? 2.5 : 1.2}
+      rx={4}
+    />
+    <text
+      x={8 + labelOffset.x}
+      y={12 + labelOffset.y}
+      dy="0.35em"
+      fontSize={10}
+      fontWeight={600}
+      fill="#556"
+      {...labelHandlers}
+    >
+      {label ?? node.name}
+    </text>
+    <text x={node.width - 8} y={12} dy="0.35em" textAnchor="end" fontSize={9} fill="#99a">
+      {node.cellType}
+    </text>
+    {node.ports.map((p) => (
+      <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
+        <circle r={2} fill="#333" />
+        <text
+          x={p.side === 'west' ? 4 : -4}
+          y={0}
+          dy="0.3em"
+          textAnchor={p.side === 'west' ? 'start' : 'end'}
+          fontSize={8}
+          fill="#555"
+        >
+          {p.name}
+        </text>
+      </g>
+    ))}
+  </>
+);
+
 const ModulePortBody = ({
   node,
   fill,
@@ -297,8 +356,11 @@ export const DiagramContents = ({
     [diagram.nodes],
   );
 
+  // 展開コンテナのドラッグでは内部ノード(key が "親/..." )も一緒に動かす
+  const inDrag = (key: string): boolean =>
+    !!dragPos && dragPos.keys.some((k) => key === k || key.startsWith(`${k}/`));
   const dragOffset = (key: string): Point =>
-    dragPos && dragPos.keys.includes(key) ? { x: dragPos.dx, y: dragPos.dy } : { x: 0, y: 0 };
+    inDrag(key) ? { x: dragPos!.dx, y: dragPos!.dy } : { x: 0, y: 0 };
 
   /** エッジ端点の絶対座標(ドラッグ中ノードは一時座標で計算) */
   const endpointAbs = (ref: EdgeNodeRef): Point | null => {
@@ -318,6 +380,35 @@ export const DiagramContents = ({
 
   return (
     <>
+      {Object.entries(styles?.groups ?? {}).map(([gid, g]) => {
+        const members = diagram.nodes.filter((n) => g.nodes.includes(n.key));
+        if (members.length === 0) return null;
+        const PAD = 10;
+        const xs = members.map((n) => n.x + dragOffset(n.key).x);
+        const ys = members.map((n) => n.y + dragOffset(n.key).y);
+        const x0 = Math.min(...xs) - PAD;
+        const y0 = Math.min(...ys) - PAD - 6;
+        const x1 = Math.max(...members.map((n, i) => xs[i] + n.width)) + PAD;
+        const y1 = Math.max(...members.map((n, i) => ys[i] + n.height)) + PAD;
+        return (
+          <g key={`group:${gid}`}>
+            <rect
+              x={x0}
+              y={y0}
+              width={x1 - x0}
+              height={y1 - y0}
+              fill="#8882"
+              stroke="#999"
+              strokeWidth={1}
+              strokeDasharray="6 4"
+              rx={6}
+            />
+            <text x={x0 + 6} y={y0 + 4} dy="0.6em" fontSize={9} fill="#777">
+              {g.label ?? gid}
+            </text>
+          </g>
+        );
+      })}
       {diagram.edges.map((edge) => {
         const netKey = edgeStyleKey(edge);
         const routeKey = edgeRouteKey(edge);
@@ -387,11 +478,20 @@ export const DiagramContents = ({
           );
         }
 
-        // ドラッグ中ノードに接続するエッジは、確定までポート間の直線で追従させる
-        if (
-          dragPos &&
-          (dragPos.keys.includes(edge.from.nodeKey) || dragPos.keys.includes(edge.to.nodeKey))
-        ) {
+        // ドラッグ中: 両端とも動くエッジは経路ごと平行移動、片側のみは直線で追従
+        if (dragPos && inDrag(edge.from.nodeKey) && inDrag(edge.to.nodeKey)) {
+          return edge.sections.map((points, i) => (
+            <polyline
+              key={`${edge.id}:${i}`}
+              points={points.map((p) => `${p.x + dragPos.dx},${p.y + dragPos.dy}`).join(' ')}
+              fill="none"
+              stroke={color}
+              strokeWidth={width}
+              opacity={0.8}
+            />
+          ));
+        }
+        if (dragPos && (inDrag(edge.from.nodeKey) || inDrag(edge.to.nodeKey))) {
           const a = endpointAbs(edge.from);
           const b = endpointAbs(edge.to);
           if (!a || !b) return null;
@@ -473,17 +573,31 @@ export const DiagramContents = ({
               style: { cursor: 'move' },
             }
           : undefined;
-        const bodyProps = { node, fill, label, labelOffset, selected, labelHandlers };
+        const interactive = !node.inner;
+        const bodyProps = {
+          node,
+          fill,
+          label,
+          labelOffset,
+          selected,
+          labelHandlers: interactive ? labelHandlers : undefined,
+        };
         return (
           <g
             key={node.id}
             transform={`translate(${pos.x}, ${pos.y})`}
-            style={onNodePointerDown ? { cursor: 'move' } : undefined}
-            onPointerDown={onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined}
-            onDoubleClick={onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined}
+            style={interactive && onNodePointerDown ? { cursor: 'move' } : undefined}
+            onPointerDown={
+              interactive && onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined
+            }
+            onDoubleClick={
+              interactive && onNodeDoubleClick ? () => onNodeDoubleClick(node) : undefined
+            }
           >
             {node.kind !== 'cell' ? (
               <ModulePortBody {...bodyProps} />
+            ) : node.expanded ? (
+              <ContainerBody {...bodyProps} />
             ) : node.symbol ? (
               <SymbolBody {...bodyProps} />
             ) : (
@@ -551,6 +665,7 @@ export const SchematicView = ({
     keys: string[];
     grabbed: string;
     shift: boolean;
+    alt: boolean;
     startX: number;
     startY: number;
     origX: number;
@@ -559,6 +674,8 @@ export const SchematicView = ({
   const wpState = useRef<WaypointDrag | null>(null);
   const labelState = useRef<{
     key: string;
+    shift: boolean;
+    alt: boolean;
     startX: number;
     startY: number;
     origX: number;
@@ -581,6 +698,15 @@ export const SchematicView = ({
     [grid],
   );
   const nodeByKey = useMemo(() => new Map(diagram.nodes.map((n) => [n.key, n])), [diagram.nodes]);
+
+  /** ノードキー → 所属グループのメンバー一覧 */
+  const groupOfNode = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const g of Object.values(styles?.groups ?? {})) {
+      for (const k of g.nodes) m.set(k, g.nodes);
+    }
+    return m;
+  }, [styles?.groups]);
 
   /** エッジ端点の絶対座標(ウェイポイント編集用。ノードは静止している前提) */
   const endpointAbs = useCallback(
@@ -649,22 +775,26 @@ export const SchematicView = ({
     (node: LaidOutNode, e: React.PointerEvent<SVGGElement>) => {
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
-      // 複数選択に含まれるノードをつかんだ場合は選択全体をまとめて動かす
+      // 複数選択 or グループに含まれるノードをつかんだ場合はまとめて動かす
+      // (Alt 押下時は単独で動かす)
       const keys =
         selection?.kind === 'node' && selection.keys.includes(node.key)
           ? selection.keys
-          : [node.key];
+          : !e.altKey && groupOfNode.has(node.key)
+            ? groupOfNode.get(node.key)!
+            : [node.key];
       dragState.current = {
         keys,
         grabbed: node.key,
         shift: e.shiftKey,
+        alt: e.altKey,
         startX: e.clientX,
         startY: e.clientY,
         origX: node.x,
         origY: node.y,
       };
     },
-    [selection],
+    [groupOfNode, selection],
   );
 
   const onLabelPointerDown = useCallback(
@@ -675,6 +805,8 @@ export const SchematicView = ({
       const off = styles?.nodeLabelOffsets?.[node.key] ?? { x: 0, y: 0 };
       labelState.current = {
         key: node.key,
+        shift: e.shiftKey,
+        alt: e.altKey,
         startX: e.clientX,
         startY: e.clientY,
         origX: off.x,
@@ -811,12 +943,22 @@ export const SchematicView = ({
     (e: React.PointerEvent<SVGSVGElement>) => {
       const lbl = labelState.current;
       if (lbl) {
-        // 無移動ならコミットしない(ダブルクリックのリセットを成立させる)
         if (Math.abs(e.clientX - lbl.startX) + Math.abs(e.clientY - lbl.startY) > 2) {
           onLabelMoved?.(lbl.key, {
             x: lbl.origX + (e.clientX - lbl.startX) / view.scale,
             y: lbl.origY + (e.clientY - lbl.startY) / view.scale,
           });
+        } else if (lbl.shift && selection?.kind === 'node') {
+          // Shift+クリックは選択へのトグル追加(ノード本体のクリックと同じ)
+          const keys = selection.keys.includes(lbl.key)
+            ? selection.keys.filter((k) => k !== lbl.key)
+            : [...selection.keys, lbl.key];
+          onSelect?.(keys.length > 0 ? { kind: 'node', keys } : null);
+        } else {
+          // 無移動のラベルクリックはノード選択として扱う
+          // (コミットしないことでダブルクリックのリセットも成立させる)
+          const groupKeys = !lbl.alt ? groupOfNode.get(lbl.key) : undefined;
+          onSelect?.({ kind: 'node', keys: groupKeys ?? [lbl.key] });
         }
         labelState.current = null;
         setLabelDrag(null);
@@ -841,7 +983,9 @@ export const SchematicView = ({
                 : [...selection.keys, drag.grabbed];
               onSelect?.(keys.length > 0 ? { kind: 'node', keys } : null);
             } else {
-              onSelect?.({ kind: 'node', keys: [drag.grabbed] });
+              // グループのメンバーはグループ全体を選択(Alt で単独選択)
+              const groupKeys = !drag.alt ? groupOfNode.get(drag.grabbed) : undefined;
+              onSelect?.({ kind: 'node', keys: groupKeys ?? [drag.grabbed] });
             }
           } else if (onNodesMoved) {
             const sv = e.altKey ? (v: number) => v : snapValue;
@@ -873,7 +1017,7 @@ export const SchematicView = ({
       setDragPos(null);
       setLabelDrag(null);
     },
-    [diagram.nodes, onLabelMoved, onNodesMoved, onRouteChanged, onSelect, selection, snapValue, view.scale],
+    [diagram.nodes, groupOfNode, onLabelMoved, onNodesMoved, onRouteChanged, onSelect, selection, snapValue, view.scale],
   );
 
   const onEdgeClick = useCallback(

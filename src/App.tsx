@@ -12,8 +12,10 @@ import {
 import { sampleCounterJson } from './samples/counter';
 import {
   emptyStyleDoc,
+  getModuleGroups,
   getModuleNets,
   getModuleNodes,
+  withModuleGroups,
   parseStyleDoc,
   renameModuleNodes,
   serializeStyleDoc,
@@ -143,8 +145,18 @@ export default function App() {
       return;
     }
     setOrphans(orphans);
+    const expandedKeys = new Set(
+      Object.entries(getModuleNodes(styleDoc, moduleName) ?? {})
+        .filter(([, st]) => st.expanded)
+        .map(([key]) => key),
+    );
     let cancelled = false;
-    layoutModule(module, positions, symbolCtx)
+    layoutModule(
+      module,
+      positions,
+      symbolCtx,
+      netlist ? { modules: netlist.modules, expandedKeys } : undefined,
+    )
       .then((d) => {
         if (!cancelled) setDiagram(d);
       })
@@ -172,7 +184,14 @@ export default function App() {
       if (style.color) netColors[key] = style.color;
       if (style.routes && Object.keys(style.routes).length > 0) netRoutes[key] = style.routes;
     }
-    return { nodeColors, netColors, nodeLabels, netRoutes, nodeLabelOffsets };
+    return {
+      nodeColors,
+      netColors,
+      nodeLabels,
+      netRoutes,
+      nodeLabelOffsets,
+      groups: getModuleGroups(styleDoc, moduleName),
+    };
   }, [styleDoc, moduleName]);
 
   const selectionColor =
@@ -375,6 +394,57 @@ export default function App() {
     [singleNodeKey, moduleName],
   );
 
+  /** 選択が既存グループと完全一致するならその ID */
+  const selectionGroupId = useMemo(() => {
+    if (selection?.kind !== 'node') return null;
+    const sel = new Set(selection.keys);
+    for (const [gid, g] of Object.entries(getModuleGroups(styleDoc, moduleName) ?? {})) {
+      if (g.nodes.length === sel.size && g.nodes.every((k) => sel.has(k))) return gid;
+    }
+    return null;
+  }, [selection, styleDoc, moduleName]);
+
+  const groupSelection = useCallback(() => {
+    if (selection?.kind !== 'node' || selection.keys.length < 2) return;
+    setStyleDoc((prev) => {
+      const groups = { ...getModuleGroups(prev, moduleName) };
+      let n = 1;
+      while (`group${n}` in groups) n++;
+      groups[`group${n}`] = { nodes: [...selection.keys] };
+      return withModuleGroups(prev, moduleName, groups);
+    });
+  }, [selection, moduleName]);
+
+  const ungroupSelection = useCallback(() => {
+    if (!selectionGroupId) return;
+    setStyleDoc((prev) => {
+      const groups = { ...getModuleGroups(prev, moduleName) };
+      delete groups[selectionGroupId];
+      return withModuleGroups(prev, moduleName, Object.keys(groups).length ? groups : undefined);
+    });
+  }, [selectionGroupId, moduleName]);
+
+  /** 選択セルが下位モジュールなら展開トグルの対象 */
+  const expandableCell = useMemo(() => {
+    if (singleNodeKey === null || !netlist) return null;
+    const cell = netlist.modules[moduleName]?.cells.find((c) => c.name === singleNodeKey);
+    return cell && netlist.modules[cell.type] ? cell : null;
+  }, [singleNodeKey, netlist, moduleName]);
+
+  const selectionExpanded =
+    singleNodeKey !== null &&
+    (getModuleNodes(styleDoc, moduleName)?.[singleNodeKey]?.expanded ?? false);
+
+  const setSelectionExpanded = useCallback(
+    (expanded: boolean) => {
+      if (singleNodeKey === null) return;
+      setStyleDoc((prev) =>
+        withNodeStyle(prev, moduleName, singleNodeKey, { expanded: expanded || undefined }),
+      );
+    },
+    [singleNodeKey, moduleName],
+  );
+
   const saveStyle = useCallback(() => {
     downloadBlob(
       new Blob([serializeStyleDoc(styleDoc)], { type: 'application/json' }),
@@ -545,6 +615,11 @@ export default function App() {
                 </button>
               </div>
             )}
+            {selection.kind === 'node' && selection.keys.length >= 2 && (
+              <button onClick={selectionGroupId ? ungroupSelection : groupSelection}>
+                {selectionGroupId ? 'グループ解除' : 'グループ化'}
+              </button>
+            )}
             {singleNodeKey !== null && (
               <label className="prop-row">
                 表示名
@@ -571,6 +646,16 @@ export default function App() {
               <button onClick={clearSelectionRoutes} disabled={!selectionHasRoutes}>
                 経路をリセット
               </button>
+            )}
+            {expandableCell && (
+              <label className="prop-row">
+                内部を展開表示
+                <input
+                  type="checkbox"
+                  checked={selectionExpanded}
+                  onChange={(e) => setSelectionExpanded(e.target.checked)}
+                />
+              </label>
             )}
             {selectedCell && (
               <label className="prop-row">
