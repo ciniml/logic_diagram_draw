@@ -77,6 +77,8 @@ export interface LaidOutEdge {
   netName?: string;
   from: EdgeNodeRef;
   to: EdgeNodeRef;
+  /** コンテナ境界の接続スタブ(幅表示などを抑制する) */
+  stub?: boolean;
 }
 
 export interface LaidOutDiagram {
@@ -356,6 +358,9 @@ export const layoutModule = async (
     const ox = container.x;
     const oy = container.y + CONTAINER_HEADER;
     for (const n of cd.nodes) {
+      // 子図の境界矢羽ノードは描画しない(経路のアンカーとしてのみ使う)。
+      // コンテナ境界ポートがその役割を担う
+      if (n.kind !== 'cell') continue;
       nodes.push({
         ...n,
         id: `${container.id}/${n.id}`,
@@ -365,14 +370,22 @@ export const layoutModule = async (
         y: n.y + oy,
       });
     }
+    // 境界矢羽への参照はコンテナ本体のポートへ付け替える
+    const remapRef = (ref: EdgeNodeRef): EdgeNodeRef => {
+      const key = `${prefix}${ref.nodeKey}`;
+      if (ref.nodeKey.startsWith('port:')) {
+        return { nodeKey: container.key, port: ref.nodeKey.slice('port:'.length) };
+      }
+      return { ...ref, nodeKey: key };
+    };
     for (const e of cd.edges) {
       laidOutEdges.push({
         ...e,
         id: `${container.name}/${e.id}`,
         sections: e.sections.map((pts) => pts.map((p) => ({ x: p.x + ox, y: p.y + oy }))),
         netName: e.netName !== undefined ? `${container.name}/${e.netName}` : undefined,
-        from: { ...e.from, nodeKey: `${prefix}${e.from.nodeKey}` },
-        to: { ...e.to, nodeKey: `${prefix}${e.to.nodeKey}` },
+        from: remapRef(e.from),
+        to: remapRef(e.to),
       });
     }
     // コンテナ境界ポート ↔ 子図の境界矢羽ノードをつなぐスタブ
@@ -391,7 +404,8 @@ export const layoutModule = async (
         bitWidth: cell?.ports.find((cp) => cp.name === p.name)?.bits.length ?? 1,
         netName: undefined,
         from: { nodeKey: container.key, port: p.name },
-        to: { nodeKey: `${prefix}${styleKeyOfModulePort(p.name)}`, port: null },
+        to: { nodeKey: container.key, port: p.name },
+        stub: true,
       });
     }
   };

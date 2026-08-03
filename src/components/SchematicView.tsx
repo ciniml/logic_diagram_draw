@@ -594,7 +594,7 @@ export const DiagramContents = ({
               <polyline points={pointsAttr} fill="none" stroke={color} strokeWidth={width}>
                 <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
               </polyline>
-              {edge.bitWidth > 1 && (
+              {edge.bitWidth > 1 && !edge.stub && (
                 <>
                   <BusMark pts={pts} color={color} />
                   {widthLabelAt(pts[0])}
@@ -702,7 +702,7 @@ export const DiagramContents = ({
                   }
                 />
               )}
-              {edge.bitWidth > 1 && (
+              {edge.bitWidth > 1 && !edge.stub && (
                 <>
                   <BusMark pts={points} color={color} />
                   {i === 0 && widthLabelAt(points[0])}
