@@ -33,6 +33,14 @@ export interface WaypointDrag {
   routeKey: string;
   points: Point[];
   index: number;
+  /** エッジ両端(ポート)の絶対座標。直交ガイドスナップの基準 */
+  anchorA: Point | null;
+  anchorB: Point | null;
+  /** スナップ中のガイド線(基準点 → ウェイポイント) */
+  guides?: { a: Point; b: Point }[];
+  /** ドラッグ開始位置(クリック判定用、クライアント座標) */
+  startX: number;
+  startY: number;
 }
 
 interface Handlers {
@@ -404,6 +412,18 @@ export const DiagramContents = ({
           );
         });
       })}
+      {wpDrag?.guides?.map((g, i) => (
+        <line
+          key={`guide:${i}`}
+          x1={g.a.x}
+          y1={g.a.y}
+          x2={g.b.x}
+          y2={g.b.y}
+          stroke="#4a90d9"
+          strokeWidth={0.8}
+          strokeDasharray="4 3"
+        />
+      ))}
       {diagram.nodes.map((node) => {
         const off = dragOffset(node.key);
         const pos = { x: node.x + off.x, y: node.y + off.y };
@@ -505,9 +525,53 @@ export const SchematicView = ({
     (v: number): number => (grid?.snap ? Math.round(v / grid.size) * grid.size : v),
     [grid],
   );
-  const snapPoint = useCallback(
-    (p: Point): Point => ({ x: snapValue(p.x), y: snapValue(p.y) }),
-    [snapValue],
+  const nodeByKey = useMemo(() => new Map(diagram.nodes.map((n) => [n.key, n])), [diagram.nodes]);
+
+  /** エッジ端点の絶対座標(ウェイポイント編集用。ノードは静止している前提) */
+  const endpointAbs = useCallback(
+    (ref: EdgeNodeRef): Point | null => {
+      const node = nodeByKey.get(ref.nodeKey);
+      if (!node) return null;
+      if (node.kind === 'cell') {
+        const port = node.ports.find((p) => p.name === ref.port);
+        return port ? { x: node.x + port.x, y: node.y + port.y } : null;
+      }
+      return node.kind === 'modulePortIn'
+        ? { x: node.x + node.width, y: node.y + node.height / 2 }
+        : { x: node.x, y: node.y + node.height / 2 };
+    },
+    [nodeByKey],
+  );
+
+  /**
+   * ウェイポイントのスナップ。
+   * 1) 直交ガイド: エッジ両端ポート・隣のウェイポイントと X/Y が揃う位置へ吸着
+   * 2) 残った軸をグリッドへ吸着
+   * Alt 押下中はどちらも無効。
+   */
+  const snapWaypoint = useCallback(
+    (raw: Point, wp: WaypointDrag, alt: boolean): { p: Point; guides: { a: Point; b: Point }[] } => {
+      if (alt) return { p: raw, guides: [] };
+      const prev = wp.index > 0 ? wp.points[wp.index - 1] : wp.anchorA;
+      const next = wp.index < wp.points.length - 1 ? wp.points[wp.index + 1] : wp.anchorB;
+      const cands = [prev, next, wp.anchorA, wp.anchorB].filter((c): c is Point => c !== null);
+      const th = 8 / view.scale;
+      let bestX: Point | null = null;
+      let bestY: Point | null = null;
+      for (const c of cands) {
+        if (Math.abs(raw.x - c.x) < (bestX ? Math.abs(raw.x - bestX.x) : th)) bestX = c;
+        if (Math.abs(raw.y - c.y) < (bestY ? Math.abs(raw.y - bestY.y) : th)) bestY = c;
+      }
+      const p = {
+        x: bestX ? bestX.x : snapValue(raw.x),
+        y: bestY ? bestY.y : snapValue(raw.y),
+      };
+      const guides: { a: Point; b: Point }[] = [];
+      if (bestX) guides.push({ a: bestX, b: p });
+      if (bestY) guides.push({ a: bestY, b: p });
+      return { p, guides };
+    },
+    [snapValue, view.scale],
   );
 
   const onWheel = useCallback((e: React.WheelEvent<SVGSVGElement>) => {
@@ -573,11 +637,15 @@ export const SchematicView = ({
         routeKey: edgeRouteKey(edge),
         points,
         index: insertAt,
+        anchorA: endpointAbs(edge.from),
+        anchorB: endpointAbs(edge.to),
+        startX: e.clientX,
+        startY: e.clientY,
       };
       wpState.current = drag;
       setWpDrag(drag);
     },
-    [onRouteChanged, toWorld],
+    [endpointAbs, onRouteChanged, toWorld],
   );
 
   const onWaypointPointerDown = useCallback(
@@ -590,11 +658,15 @@ export const SchematicView = ({
         routeKey: edgeRouteKey(edge),
         points: [...custom],
         index,
+        anchorA: endpointAbs(edge.from),
+        anchorB: endpointAbs(edge.to),
+        startX: e.clientX,
+        startY: e.clientY,
       };
       wpState.current = drag;
       setWpDrag(drag);
     },
-    [onRouteChanged],
+    [endpointAbs, onRouteChanged],
   );
 
   const onWaypointDoubleClick = useCallback(
@@ -620,9 +692,9 @@ export const SchematicView = ({
     (e: React.PointerEvent<SVGSVGElement>) => {
       const wp = wpState.current;
       if (wp) {
-        const p = snapPoint(toWorld(e));
+        const { p, guides } = snapWaypoint(toWorld(e), wp, e.altKey);
         const points = wp.points.map((pt, i) => (i === wp.index ? p : pt));
-        const drag = { ...wp, points };
+        const drag = { ...wp, points, guides };
         wpState.current = drag;
         setWpDrag(drag);
         return;
@@ -630,9 +702,10 @@ export const SchematicView = ({
       const drag = dragState.current;
       if (drag) {
         if (!onNodesMoved) return;
-        // つかんだノードの移動先をスナップし、その差分を全体へ適用する
-        const tx = snapValue(drag.origX + (e.clientX - drag.startX) / view.scale);
-        const ty = snapValue(drag.origY + (e.clientY - drag.startY) / view.scale);
+        // つかんだノードの移動先をスナップし、その差分を全体へ適用する(Alt で無効)
+        const sv = e.altKey ? (v: number) => v : snapValue;
+        const tx = sv(drag.origX + (e.clientX - drag.startX) / view.scale);
+        const ty = sv(drag.origY + (e.clientY - drag.startY) / view.scale);
         setDragPos({ keys: drag.keys, dx: tx - drag.origX, dy: ty - drag.origY });
         return;
       }
@@ -645,14 +718,17 @@ export const SchematicView = ({
         }));
       }
     },
-    [onNodesMoved, snapPoint, snapValue, toWorld, view.scale],
+    [onNodesMoved, snapValue, snapWaypoint, toWorld, view.scale],
   );
 
   const onPointerUp = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       const wp = wpState.current;
       if (wp) {
-        onRouteChanged?.(wp.netKey, wp.routeKey, wp.points);
+        // 動かしていなければコミットしない(クリック/ダブルクリック削除を成立させる)
+        const moved =
+          Math.abs(e.clientX - wp.startX) + Math.abs(e.clientY - wp.startY) > 2;
+        if (moved) onRouteChanged?.(wp.netKey, wp.routeKey, wp.points);
       } else {
         const drag = dragState.current;
         if (drag) {
@@ -669,8 +745,9 @@ export const SchematicView = ({
               onSelect?.({ kind: 'node', keys: [drag.grabbed] });
             }
           } else if (onNodesMoved) {
-            const tx = snapValue(drag.origX + rawDx);
-            const ty = snapValue(drag.origY + rawDy);
+            const sv = e.altKey ? (v: number) => v : snapValue;
+            const tx = sv(drag.origX + rawDx);
+            const ty = sv(drag.origY + rawDy);
             const dx = tx - drag.origX;
             const dy = ty - drag.origY;
             const byKey = new Map(diagram.nodes.map((n) => [n.key, n]));
