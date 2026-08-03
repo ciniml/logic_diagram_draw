@@ -494,7 +494,14 @@ export const DiagramContents = ({
               <polyline points={pointsAttr} fill="none" stroke={color} strokeWidth={width}>
                 <title>{`${edge.netName ?? edge.id}${edge.bitWidth > 1 ? ` [${edge.bitWidth}]` : ''}`}</title>
               </polyline>
-              {edge.bitWidth > 1 && <BusMark pts={pts} color={color} />}
+              {edge.bitWidth > 1 && (
+                <>
+                  <BusMark pts={pts} color={color} />
+                  <text x={pts[0].x + 6} y={pts[0].y - 8} fontSize={8} fill={color}>
+                    {edge.bitWidth}
+                  </text>
+                </>
+              )}
               {onEdgeClick && (
                 <polyline
                   points={pointsAttr}
