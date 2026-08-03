@@ -227,9 +227,16 @@ Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ�
 
 ## テスト
 
-- ヘッドレス E2E: playwright-core + システム Chrome(`/usr/bin/google-chrome`)で
-  読込・ドラッグ・保存/読込・エクスポート・階層下降を確認済み(スクリプトは
-  セッションのスクラッチパッドにあり、必要ならリポジトリへ移す)。
+- `npm run e2e` — ブラウザ E2E(`e2e/browser.test.mjs`)。Vite dev サーバを
+  起動し、playwright-core + システム Chrome(パスは環境変数 CHROME_BIN、
+  既定 `/usr/bin/google-chrome`)で確認する:
+  サンプル読込・ノードドラッグ(位置の独立性)・ネットリスト差し替え時の
+  改名復旧(位置引き継ぎ)・階層インライン展開・SVG エクスポート。
+  ノード要素は `data-node-key` 属性で特定する。失敗時は `e2e/output/` に
+  スクリーンショットを残す。
+- `npm run e2e:cli` — CLI スモーク(`e2e/cli.test.mjs`、Bun で実行)。
+  JSON 入力、スタイル適用 + セル改名追従(v1 スタイル
+  `e2e/fixtures/style-counter-v1.json` → counter_v2)、HDL 入力(Yosys WASM)。
 
 ## 開発コマンド
 

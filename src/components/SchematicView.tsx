@@ -1209,6 +1209,7 @@ export const DiagramContents = ({
     return (
       <g
         key={node.id}
+        data-node-key={node.key}
         transform={`translate(${pos.x}, ${pos.y})`}
         style={onNodePointerDown ? { cursor: 'move' } : undefined}
         onPointerDown={onNodePointerDown ? (e) => onNodePointerDown(node, e) : undefined}

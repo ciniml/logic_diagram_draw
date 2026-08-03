@@ -1,0 +1,50 @@
+{
+ "version": 1,
+ "modules": {
+  "counter": {
+   "nodes": {
+    "$add$counter.v:10$1": {
+     "x": 100,
+     "y": 20,
+     "hint": {
+      "type": "$add",
+      "nets": [
+       "count",
+       "next_count"
+      ]
+     }
+    },
+    "$mux$counter.v:10$2": {
+     "x": 220,
+     "y": 20,
+     "hint": {
+      "type": "$mux",
+      "nets": [
+       "count",
+       "count_d",
+       "en",
+       "next_count"
+      ]
+     }
+    }
+   },
+   "nets": {
+    "next_count": {
+     "color": "#cc0000",
+     "routes": {
+      "$add$counter.v:10$1.Y->$mux$counter.v:10$2.B": [
+       {
+        "x": 170,
+        "y": 185
+       },
+       {
+        "x": 210,
+        "y": 185
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

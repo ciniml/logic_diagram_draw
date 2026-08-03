@@ -26,3 +26,6 @@ dist-ssr
 
 # 作業記録(ローカル専用)
 RECORD.md
+
+# E2E の失敗時スクリーンショット
+e2e/output/
