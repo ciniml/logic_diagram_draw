@@ -378,22 +378,16 @@ export const layoutModule = async (
         y: n.y + oy,
       });
     }
-    // 境界矢羽への参照はコンテナ本体のポートへ付け替える
-    const remapRef = (ref: EdgeNodeRef): EdgeNodeRef => {
-      const key = `${prefix}${ref.nodeKey}`;
-      if (ref.nodeKey.startsWith('port:')) {
-        return { nodeKey: container.key, port: ref.nodeKey.slice('port:'.length) };
-      }
-      return { ...ref, nodeKey: key };
-    };
+    // 端点参照は hidden の矢羽ノード(inst/port:x)を含めてそのまま前置する。
+    // ウェイポイント編集や追従計算のアンカーが実際の配線始点と一致する
     for (const e of cd.edges) {
       laidOutEdges.push({
         ...e,
         id: `${container.name}/${e.id}`,
         sections: e.sections.map((pts) => pts.map((p) => ({ x: p.x + ox, y: p.y + oy }))),
         netName: e.netName !== undefined ? `${container.name}/${e.netName}` : undefined,
-        from: remapRef(e.from),
-        to: remapRef(e.to),
+        from: { ...e.from, nodeKey: `${prefix}${e.from.nodeKey}` },
+        to: { ...e.to, nodeKey: `${prefix}${e.to.nodeKey}` },
       });
     }
     // コンテナ境界ポート ↔ 子図の境界矢羽ノードをつなぐスタブ
