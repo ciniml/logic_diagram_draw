@@ -526,6 +526,39 @@ export default function App() {
     [singleNodeKey, moduleName],
   );
 
+  /** 保存座標と手動配線経路をクリアして自動配置へ戻す(色や表示名などは維持) */
+  const resetLayout = useCallback(() => {
+    if (!window.confirm('現在のモジュールの配置と手動配線経路をリセットして自動配置に戻します。よろしいですか?')) {
+      return;
+    }
+    setStyleDoc((prev) => {
+      const mod = prev.modules[moduleName];
+      if (!mod) return prev;
+      const nodes: typeof mod.nodes = {};
+      for (const [key, style] of Object.entries(mod.nodes)) {
+        const { x: _x, y: _y, ...rest } = style;
+        if (Object.keys(rest).length > 0) nodes[key] = rest;
+      }
+      const nets: NonNullable<typeof mod.nets> = {};
+      for (const [key, net] of Object.entries(mod.nets ?? {})) {
+        const { routes: _routes, ...rest } = net;
+        if (Object.keys(rest).length > 0) nets[key] = rest;
+      }
+      return {
+        ...prev,
+        modules: {
+          ...prev.modules,
+          [moduleName]: {
+            ...mod,
+            nodes,
+            nets: Object.keys(nets).length > 0 ? nets : undefined,
+          },
+        },
+      };
+    });
+    setNotice('自動配置に戻しました');
+  }, [moduleName]);
+
   const saveStyle = useCallback(() => {
     downloadBlob(
       new Blob([serializeStyleDoc(styleDoc)], { type: 'application/json' }),
@@ -595,6 +628,7 @@ export default function App() {
         {netlist && (
           <>
             <span className="separator" />
+            <button onClick={resetLayout}>自動配置</button>
             <button onClick={saveStyle}>スタイル保存</button>
             <button onClick={loadStyle}>スタイル読込</button>
             <button onClick={loadSymbols}>シンボル読込</button>

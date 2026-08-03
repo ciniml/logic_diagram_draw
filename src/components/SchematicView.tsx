@@ -101,6 +101,19 @@ interface Handlers {
 const DEFAULT_EDGE_COLOR = '#2266aa';
 const SELECT_COLOR = '#e6631c';
 
+/** ラベルドラッグ中に所属先を示す点線 */
+const LeaderLine = ({ from, to }: { from: Point; to: Point }) => (
+  <line
+    x1={from.x}
+    y1={from.y}
+    x2={to.x}
+    y2={to.y}
+    stroke="#999"
+    strokeWidth={0.8}
+    strokeDasharray="3 2"
+  />
+);
+
 /** バス(多ビット)エッジの斜線マーク: 最初のセグメント上に 45° のスラッシュを描く */
 const BusMark = ({ pts, color }: { pts: Point[]; color: string }) => {
   if (pts.length < 2) return null;
@@ -133,6 +146,7 @@ const CellBody = ({
   label,
   labelOffset,
   showLabel,
+  labelDragging,
   selected,
   labelHandlers,
 }: {
@@ -141,6 +155,7 @@ const CellBody = ({
   label?: string;
   labelOffset: Point;
   showLabel: boolean;
+  labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => (
@@ -164,6 +179,9 @@ const CellBody = ({
     >
       {node.label}
     </text>
+    {showLabel && labelDragging && (
+      <LeaderLine from={{ x: labelOffset.x, y: -5 + labelOffset.y }} to={{ x: 0, y: 0 }} />
+    )}
     {showLabel && (
       <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
         {label ?? node.name}
@@ -248,6 +266,7 @@ const SymbolBody = ({
   label,
   labelOffset,
   showLabel,
+  labelDragging,
   selected,
   labelHandlers,
 }: {
@@ -256,6 +275,7 @@ const SymbolBody = ({
   label?: string;
   labelOffset: Point;
   showLabel: boolean;
+  labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => {
@@ -264,6 +284,9 @@ const SymbolBody = ({
   return (
     <>
       <SymbolShapes symbol={symbol} fill={fill} stroke={stroke} strokeWidth={selected ? 2.4 : 1.5} />
+      {showLabel && labelDragging && (
+        <LeaderLine from={{ x: labelOffset.x, y: -5 + labelOffset.y }} to={{ x: 0, y: 0 }} />
+      )}
       {showLabel && (
         <text x={labelOffset.x} y={-5 + labelOffset.y} fontSize={9} fill="#888" {...labelHandlers}>
           {label ?? node.name}
@@ -283,6 +306,7 @@ const ContainerBody = ({
   label,
   labelOffset,
   showLabel,
+  labelDragging,
   selected,
   labelHandlers,
 }: {
@@ -291,6 +315,7 @@ const ContainerBody = ({
   label?: string;
   labelOffset: Point;
   showLabel: boolean;
+  labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => (
@@ -303,6 +328,9 @@ const ContainerBody = ({
       strokeWidth={selected ? 2.5 : 1.2}
       rx={4}
     />
+    {showLabel && labelDragging && (
+      <LeaderLine from={{ x: 8 + labelOffset.x, y: 12 + labelOffset.y }} to={{ x: 0, y: 0 }} />
+    )}
     {showLabel && (
       <text
         x={8 + labelOffset.x}
@@ -326,10 +354,12 @@ const ContainerBody = ({
 const ContainerPorts = ({
   node,
   portLabelOffsets,
+  draggingPort,
   portLabelHandlers,
 }: {
   node: LaidOutNode;
   portLabelOffsets?: Record<string, Point>;
+  draggingPort?: string;
   portLabelHandlers?: (portName: string) => LabelHandlers | undefined;
 }) => (
   <>
@@ -338,6 +368,12 @@ const ContainerPorts = ({
       return (
         <g key={p.name} transform={`translate(${p.x}, ${p.y})`}>
           <circle r={2} fill="#333" />
+          {draggingPort === p.name && (
+            <LeaderLine
+              from={{ x: (p.side === 'west' ? 4 : -4) + off.x, y: -4 + off.y }}
+              to={{ x: 0, y: 0 }}
+            />
+          )}
           {/* 配線と重ならないよう既定位置はポートの斜め上 */}
           <text
             x={(p.side === 'west' ? 4 : -4) + off.x}
@@ -360,6 +396,7 @@ const ModulePortBody = ({
   fill,
   label,
   labelOffset,
+  labelDragging,
   selected,
   labelHandlers,
 }: {
@@ -369,6 +406,7 @@ const ModulePortBody = ({
   labelOffset: Point;
   /** 矢羽の中央テキストはポート名そのものなので非表示対象にしない */
   showLabel?: boolean;
+  labelDragging?: boolean;
   selected: boolean;
   labelHandlers?: LabelHandlers;
 }) => {
@@ -387,6 +425,12 @@ const ModulePortBody = ({
         stroke={selected ? SELECT_COLOR : '#333'}
         strokeWidth={selected ? 2.4 : 1.2}
       />
+      {labelDragging && (
+        <LeaderLine
+          from={{ x: (isInput ? (w - 8) / 2 : (w + 8) / 2) + labelOffset.x, y: h / 2 + labelOffset.y }}
+          to={{ x: (isInput ? (w - 8) / 2 : (w + 8) / 2), y: h / 2 }}
+        />
+      )}
       {/* 矢羽の先端 8px を除いた光学中心に置き、dy でベースラインを中央へ */}
       <text
         x={(isInput ? (w - 8) / 2 : (w + 8) / 2) + labelOffset.x}
@@ -514,13 +558,21 @@ export const DiagramContents = ({
 
         // ビット幅数字(オフセット + ドラッグハンドラ付き)
         const widthLabelAt = (base: Point) => {
-          const off =
-            widthLabelDrag &&
+          const dragging =
+            !!widthLabelDrag &&
             widthLabelDrag.netKey === netKey &&
-            widthLabelDrag.routeKey === routeKey
-              ? widthLabelDrag
-              : (styles?.netWidthLabelOffsets?.[netKey]?.[routeKey] ?? { x: 0, y: 0 });
+            widthLabelDrag.routeKey === routeKey;
+          const off = dragging
+            ? widthLabelDrag!
+            : (styles?.netWidthLabelOffsets?.[netKey]?.[routeKey] ?? { x: 0, y: 0 });
           return (
+            <>
+            {dragging && (
+              <LeaderLine
+                from={{ x: base.x + 6 + off.x, y: base.y - 8 + off.y }}
+                to={base}
+              />
+            )}
             <text
               x={base.x + 6 + off.x}
               y={base.y - 8 + off.y}
@@ -536,6 +588,7 @@ export const DiagramContents = ({
             >
               {edge.bitWidth}
             </text>
+            </>
           );
         };
 
@@ -703,7 +756,12 @@ export const DiagramContents = ({
             : undefined;
           return (
             <g key={`ports:${node.id}`} transform={`translate(${node.x + off.x}, ${node.y + off.y})`}>
-              <ContainerPorts node={node} portLabelOffsets={offsets} portLabelHandlers={handlers} />
+              <ContainerPorts
+                node={node}
+                portLabelOffsets={offsets}
+                draggingPort={portLabelDrag?.key === node.key ? portLabelDrag.port : undefined}
+                portLabelHandlers={handlers}
+              />
             </g>
           );
         })}
@@ -729,7 +787,16 @@ export const DiagramContents = ({
       : undefined;
     const showLabel =
       !styles?.hideNodeLabels && !styles?.nodeLabelHidden?.[node.key];
-    const bodyProps = { node, fill, label, labelOffset, showLabel, selected, labelHandlers };
+    const bodyProps = {
+      node,
+      fill,
+      label,
+      labelOffset,
+      showLabel,
+      labelDragging: labelDrag?.key === node.key,
+      selected,
+      labelHandlers,
+    };
     return (
       <g
         key={node.id}
