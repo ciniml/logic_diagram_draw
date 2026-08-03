@@ -5,7 +5,15 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { orientPoint, type EdgeNodeRef, type LaidOutDiagram, type LaidOutEdge, type LaidOutNode, type Point } from '../layout/layout';
+import {
+  boundaryPinOffset,
+  orientPoint,
+  type EdgeNodeRef,
+  type LaidOutDiagram,
+  type LaidOutEdge,
+  type LaidOutNode,
+  type Point,
+} from '../layout/layout';
 
 export type Selection = { kind: 'node'; keys: string[] } | { kind: 'net'; key: string } | null;
 
@@ -764,16 +772,8 @@ export const DiagramContents = ({
       const port = node.ports.find((p) => p.name === ref.port);
       return port ? { x: pos.x + port.x, y: pos.y + port.y } : null;
     }
-    // 境界ポートのピン: 入力は矢羽の先端(東)、出力は末尾(西)。向きを反映する。
-    // 埋め込みの点アンカー(hidden)は中心
-    if (node.hidden) return { x: pos.x + node.width / 2, y: pos.y + node.height / 2 };
-    const o = node.orient ?? {};
-    const rotated = (o.r ?? 0) % 180 !== 0;
-    const w0 = rotated ? node.height : node.width;
-    const h0 = rotated ? node.width : node.height;
-    const basePin =
-      node.kind === 'modulePortIn' ? { x: w0, y: h0 / 2 } : { x: 0, y: h0 / 2 };
-    const p = orientPoint(basePin, w0, h0, o);
+    // 境界ポートのピン位置(向き・点アンカー対応)
+    const p = boundaryPinOffset(node);
     return { x: pos.x + p.x, y: pos.y + p.y };
   };
 
@@ -1396,14 +1396,7 @@ export const SchematicView = ({
         const port = node.ports.find((p) => p.name === ref.port);
         return port ? { x: node.x + port.x, y: node.y + port.y } : null;
       }
-      if (node.hidden) return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
-      const o = node.orient ?? {};
-      const rotated = (o.r ?? 0) % 180 !== 0;
-      const w0 = rotated ? node.height : node.width;
-      const h0 = rotated ? node.width : node.height;
-      const basePin =
-        node.kind === 'modulePortIn' ? { x: w0, y: h0 / 2 } : { x: 0, y: h0 / 2 };
-      const p = orientPoint(basePin, w0, h0, o);
+      const p = boundaryPinOffset(node);
       return { x: node.x + p.x, y: node.y + p.y };
     },
     [nodeByKey],

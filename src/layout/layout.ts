@@ -156,6 +156,26 @@ export const orientPoint = (p: Point, w: number, h: number, o: Orient): Point =>
   }
 };
 
+/**
+ * 境界ポートノード(矢羽)の接続ピンのノード内相対座標。
+ * 入力は先端(東)、出力は末尾の平らな辺(西)。向き・点アンカーに対応。
+ */
+export const boundaryPinOffset = (node: {
+  kind: LaidOutNode['kind'];
+  width: number;
+  height: number;
+  hidden?: boolean;
+  orient?: Orient;
+}): Point => {
+  if (node.hidden) return { x: node.width / 2, y: node.height / 2 };
+  const o = node.orient ?? {};
+  const rotated = (o.r ?? 0) % 180 !== 0;
+  const w0 = rotated ? node.height : node.width;
+  const h0 = rotated ? node.width : node.height;
+  const basePin = node.kind === 'modulePortIn' ? { x: w0, y: h0 / 2 } : { x: 0, y: h0 / 2 };
+  return orientPoint(basePin, w0, h0, o);
+};
+
 const SIDES = ['WEST', 'NORTH', 'EAST', 'SOUTH'] as const;
 /** FIXED_SIDE のポート辺を向きに従って付け替える */
 const orientSide = (side: 'WEST' | 'EAST', o: Orient): (typeof SIDES)[number] => {
@@ -670,6 +690,34 @@ export const layoutModule = async (
       });
     }
     applyDeltas(delta);
+  }
+  // 矢羽ノードの実ピンへエッジ端点を吸着する(ELK はポート矩形外縁へ端点を
+  // 付けるため、そのままだと数 px の隙間が見える)
+  {
+    const nodeByKey2 = new Map(diagramOut.nodes.map((n) => [n.key, n]));
+    const snapAbs = (pts: Point[], atStart: boolean, target: Point) => {
+      if (pts.length < 2) return;
+      const idx = atStart ? 0 : pts.length - 1;
+      const nb = atStart ? 1 : pts.length - 2;
+      const p = pts[idx];
+      if (Math.hypot(p.x - target.x, p.y - target.y) > 8) return;
+      if (Math.abs(pts[nb].y - p.y) < 0.5) pts[nb] = { x: pts[nb].x, y: target.y };
+      else if (Math.abs(pts[nb].x - p.x) < 0.5) pts[nb] = { x: target.x, y: pts[nb].y };
+      pts[idx] = { x: target.x, y: target.y };
+    };
+    for (const e of diagramOut.edges) {
+      for (const [ref, atStart] of [
+        [e.from, true],
+        [e.to, false],
+      ] as const) {
+        const node = nodeByKey2.get(ref.nodeKey);
+        if (!node || node.kind === 'cell' || node.hidden) continue;
+        const pin = boundaryPinOffset(node);
+        const target = { x: node.x + pin.x, y: node.y + pin.y };
+        const sec = atStart ? e.sections[0] : e.sections[e.sections.length - 1];
+        if (sec) snapAbs(sec, atStart, target);
+      }
+    }
   }
   return diagramOut;
 };
