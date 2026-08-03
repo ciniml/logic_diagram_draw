@@ -168,6 +168,18 @@ const run = async () => {
       assert(content.includes('</svg>'), 'SVG が閉じていない');
     });
 
+    await test('PNG エクスポート(resvg-wasm)', async () => {
+      // 初回は wasm + フォント(約 12MB)の取得があるため長めに待つ
+      const downloadPromise = page.waitForEvent('download', { timeout: 60_000 });
+      await page.getByRole('button', { name: 'PNG', exact: true }).click();
+      const download = await downloadPromise;
+      const buf = readFileSync(await download.path());
+      assert(
+        buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50,
+        'PNG マジックナンバーで始まらない',
+      );
+    });
+
     console.log('browser E2E: 全テスト成功');
   } catch (e) {
     const shot = join(OUT_DIR, 'failure.png');

@@ -15,6 +15,7 @@
     "e2e:cli": "bun e2e/cli.test.mjs"
   },
   "dependencies": {
+    "@resvg/resvg-wasm": "^2.6.2",
     "@yowasp/yosys": "^0.65.176-dev.1145",
     "elkjs": "^0.12.0",
     "react": "^19.2.8",

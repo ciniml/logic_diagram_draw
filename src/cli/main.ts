@@ -24,8 +24,10 @@ const USAGE = `使い方: diagram-cli <入力> [オプション]
 
 オプション:
   -s, --style <file>    スタイル JSON(ブラウザ UI で保存したもの)
-  -o, --out <file>      出力 SVG パス(既定: 入力名.svg)
+  -o, --out <file>      出力パス(既定: 入力名.svg。拡張子 .png で PNG 出力)
   -m, --module <name>   対象モジュール(既定: トップモジュール)
+      --png             PNG で出力する(-o の拡張子が .png でも同じ)
+      --scale <n>       PNG の拡大率(既定: 2)
       --symbols <file>  ユーザー定義シンボルライブラリ JSON
       --hide-names      ノード名ラベルを表示しない
       --no-grid-snap    自動配置のグリッド吸着(10px)を無効化
@@ -40,10 +42,12 @@ interface CliOptions {
   symbols?: string;
   hideNames: boolean;
   gridSnap: boolean;
+  png: boolean;
+  scale: number;
 }
 
 const parseArgs = (argv: string[]): CliOptions => {
-  const opts: CliOptions = { input: '', hideNames: false, gridSnap: true };
+  const opts: CliOptions = { input: '', hideNames: false, gridSnap: true, png: false, scale: 2 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -58,6 +62,8 @@ const parseArgs = (argv: string[]): CliOptions => {
     else if (a === '-o' || a === '--out') opts.out = next();
     else if (a === '-m' || a === '--module') opts.module = next();
     else if (a === '--symbols') opts.symbols = next();
+    else if (a === '--png') opts.png = true;
+    else if (a === '--scale') opts.scale = Number(next());
     else if (a === '--hide-names') opts.hideNames = true;
     else if (a === '--no-grid-snap') opts.gridSnap = false;
     else if (a.startsWith('-')) throw new Error(`不明なオプション: ${a}\n\n${USAGE}`);
@@ -135,8 +141,21 @@ export const runCli = async (argv: string[]): Promise<void> => {
     diagram,
     diagramStylesFromStyle(styleDoc, moduleName, { hideNodeLabels: opts.hideNames }),
   );
-  const outPath = opts.out ?? opts.input.replace(/\.[^.]+$/, '') + '.svg';
-  writeFileSync(outPath, svg);
+  const asPng = opts.png || opts.out?.toLowerCase().endsWith('.png') === true;
+  const outPath =
+    opts.out ?? opts.input.replace(/\.[^.]+$/, '') + (asPng ? '.png' : '.svg');
+  if (asPng) {
+    // resvg-wasm + 同梱フォント(Bun 専用: 資産の埋め込み import を使うため)
+    const [{ loadResvgAssets }, { initRasterizer, svgToPngBytes }] = await Promise.all([
+      import('./resvgAssets.mjs'),
+      import('../export/rasterize'),
+    ]);
+    const assets = loadResvgAssets();
+    await initRasterizer(assets.wasm, assets.fonts);
+    writeFileSync(outPath, await svgToPngBytes(svg, opts.scale));
+  } else {
+    writeFileSync(outPath, svg);
+  }
   process.stderr.write(
     `${outPath} を出力しました(${moduleName}: ` +
       `${Math.ceil(diagram.width)}x${Math.ceil(diagram.height)}, ` +

@@ -46,6 +46,16 @@ try {
     assert(/ 185 L /.test(svg), '手動経路が適用されない(改名追従の失敗)');
   });
 
+  await test('PNG 出力(resvg-wasm + 同梱フォント)', async () => {
+    const out = join(tmp, 'counter.png');
+    await runCli([join(ROOT, 'samples/counter.json'), '-o', out]);
+    const buf = readFileSync(out);
+    assert(
+      buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50,
+      'PNG マジックナンバーで始まらない',
+    );
+  });
+
   await test('HDL 入力(Yosys WASM)→ SVG', async () => {
     const out = join(tmp, 'hdl.svg');
     await runCli([join(ROOT, 'samples/counter.sv'), '-o', out]);
