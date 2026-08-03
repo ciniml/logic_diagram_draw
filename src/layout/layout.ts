@@ -104,10 +104,14 @@ export interface ExpandOptions {
   portPositions?: Record<string, Record<string, number>>;
 }
 
-const PORT_PITCH = 16;
+/** ポートの縦ピッチ(グリッドの倍数) */
+const PORT_PITCH = 20;
 const CHAR_W = 7.5;
+/** グリッド単位(ノード寸法・ポート位置をこの倍数に載せる) */
+const GRID = 10;
+const ceilGrid = (v: number) => Math.ceil(v / GRID) * GRID;
 /** コンテナ上部のタイトル帯の高さ(子図の座標原点はこの帯の直下) */
-export const CONTAINER_HEADER = 16;
+export const CONTAINER_HEADER = 20;
 
 /** 保存座標を尊重する ELK interactive 戦略一式 */
 const INTERACTIVE_OPTS = {
@@ -281,35 +285,36 @@ export const layoutModule = async (
       };
     }
 
+    // 箱: 寸法・ポート位置ともグリッドに載せる(ポートは 20px ピッチで自前配置)
     const inputs = cell.ports.filter((p) => p.direction !== 'output');
     const outputs = cell.ports.filter((p) => p.direction === 'output');
     const maxPortNameLen = Math.max(0, ...cell.ports.map((p) => p.name.length));
-    const width = Math.max(
-      70,
-      resolveSymbol(cell.type).label.length * CHAR_W + 24,
-      maxPortNameLen * 2 * CHAR_W * 0.75 + 30,
+    const width = ceilGrid(
+      Math.max(
+        70,
+        resolveSymbol(cell.type).label.length * CHAR_W + 24,
+        maxPortNameLen * 2 * CHAR_W * 0.75 + 30,
+      ),
     );
-    const height = Math.max(40, Math.max(inputs.length, outputs.length) * PORT_PITCH + 16);
+    const height = Math.max(40, Math.max(inputs.length, outputs.length) * PORT_PITCH + PORT_PITCH);
     const rotated = (orient?.r ?? 0) % 180 !== 0;
+    const pinOf = (p: (typeof cell.ports)[number]): Point => {
+      const isOut = p.direction === 'output';
+      const idx = (isOut ? outputs : inputs).indexOf(p);
+      return { x: isOut ? width : 0, y: PORT_PITCH * (idx + 1) };
+    };
     const ports: ElkPort[] = cell.ports.map((p) => {
       const id = portId(cell.name, p.name);
       portNameById.set(id, p.name);
-      const baseSide = p.direction === 'output' ? 'EAST' : 'WEST';
-      return {
-        id,
-        width: 2,
-        height: 2,
-        layoutOptions: {
-          'elk.port.side': orient ? orientSide(baseSide, orient) : baseSide,
-        },
-      };
+      const pin = orient ? orientPoint(pinOf(p), width, height, orient) : pinOf(p);
+      return { id, x: pin.x - 1, y: pin.y - 1, width: 2, height: 2 };
     });
     return {
       id: nodeId(cell.name),
       width: rotated ? height : width,
       height: rotated ? width : height,
       ports,
-      layoutOptions: { 'elk.portConstraints': 'FIXED_SIDE' },
+      layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
     };
   };
 
@@ -356,8 +361,8 @@ export const layoutModule = async (
     const key = styleKeyOfModulePort(port.name);
     const orient = orientations?.[key];
     // 埋め込み用レイアウトでは矢羽を描かないため、場所を取らない点アンカーにする
-    const baseW = forEmbed ? 1 : Math.max(30, port.name.length * CHAR_W + 16);
-    const baseH = forEmbed ? 1 : 22;
+    const baseW = forEmbed ? 1 : ceilGrid(Math.max(30, port.name.length * CHAR_W + 16));
+    const baseH = forEmbed ? 1 : 20;
     const rotated = (orient?.r ?? 0) % 180 !== 0;
     nodeMetaById.set(boundaryId(port.name), {
       kind: 'boundary',
