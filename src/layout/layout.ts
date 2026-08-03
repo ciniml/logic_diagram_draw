@@ -389,13 +389,40 @@ export const layoutModule = async (
         y: n.y + oy,
       });
     }
+    // ELK は端点をアンカーノードのポート矩形外縁(中心から数 px ずれた位置)に
+    // 付けるため、アンカー近傍のエッジ端点を中心へスナップして隙間を閉じる
+    const anchorCenter = new Map<string, Point>();
+    for (const n of cd.nodes) {
+      if (n.kind !== 'cell') {
+        anchorCenter.set(n.key, { x: n.x + n.width / 2, y: n.y + n.height / 2 });
+      }
+    }
+    const snapEnd = (pts: Point[], atStart: boolean, center: Point) => {
+      if (pts.length < 2) return;
+      const idx = atStart ? 0 : pts.length - 1;
+      const nb = atStart ? 1 : pts.length - 2;
+      const p = pts[idx];
+      if (Math.hypot(p.x - center.x, p.y - center.y) > 6) return;
+      // 隣接セグメントの直交性を保ったまま端点を中心へ寄せる
+      if (Math.abs(pts[nb].y - p.y) < 0.5) pts[nb] = { x: pts[nb].x, y: center.y };
+      else if (Math.abs(pts[nb].x - p.x) < 0.5) pts[nb] = { x: center.x, y: pts[nb].y };
+      pts[idx] = { x: center.x, y: center.y };
+    };
+
     // 端点参照は hidden の矢羽ノード(inst/port:x)を含めてそのまま前置する。
     // ウェイポイント編集や追従計算のアンカーが実際の配線始点と一致する
     for (const e of cd.edges) {
+      const sections = e.sections.map((pts) => pts.map((pt) => ({ ...pt })));
+      const fromCenter = anchorCenter.get(e.from.nodeKey);
+      const toCenter = anchorCenter.get(e.to.nodeKey);
+      if (fromCenter && sections[0]) snapEnd(sections[0], true, fromCenter);
+      if (toCenter && sections[sections.length - 1]) {
+        snapEnd(sections[sections.length - 1], false, toCenter);
+      }
       laidOutEdges.push({
         ...e,
         id: `${container.name}/${e.id}`,
-        sections: e.sections.map((pts) => pts.map((p) => ({ x: p.x + ox, y: p.y + oy }))),
+        sections: sections.map((pts) => pts.map((p) => ({ x: p.x + ox, y: p.y + oy }))),
         junctionPoints: e.junctionPoints?.map((p) => ({ x: p.x + ox, y: p.y + oy })),
         netName: e.netName !== undefined ? `${container.name}/${e.netName}` : undefined,
         from: { ...e.from, nodeKey: `${prefix}${e.from.nodeKey}` },
