@@ -12,10 +12,9 @@ import {
   type NetlistGenerator,
 } from '../generator';
 
-// ファイル名はスクリプトへ埋め込まず固定名を使う(名前起因の script 破壊を防ぐ)
-const IN_FILE = 'design.sv';
+// ファイル名はスクリプトへ埋め込まず連番の固定名を使う(名前起因の script 破壊を防ぐ)
 const OUT_FILE = 'out.json';
-const SCRIPT = `read_verilog -sv ${IN_FILE}; hierarchy -auto-top; proc; opt_clean; write_json ${OUT_FILE}`;
+const inFileName = (i: number) => `design_${i}.sv`;
 
 type YowaspYosys = typeof import('@yowasp/yosys');
 
@@ -38,16 +37,22 @@ export const yosysWasmGenerator: NetlistGenerator = {
     return /\.(v|sv)$/i.test(fileName);
   },
 
-  async generate({ fileName, content }: GenerateInput): Promise<GenerateResult> {
+  async generate({ fileName, content, extraFiles }: GenerateInput): Promise<GenerateResult> {
     const { runYosys } = await loadYosys();
     const logs: string[] = [];
     const decoder = new TextDecoder();
     const collect = (bytes: Uint8Array | null) => {
       if (bytes) logs.push(decoder.decode(bytes));
     };
+    // 複数ファイルはまとめて read_verilog し、hierarchy -auto-top にトップを推定させる
+    const contents = [content, ...(extraFiles ?? []).map((f) => f.content)];
+    const files = Object.fromEntries(contents.map((c, i) => [inFileName(i), c]));
+    const script =
+      `read_verilog -sv ${contents.map((_, i) => inFileName(i)).join(' ')}; ` +
+      `hierarchy -auto-top; proc; opt_clean; write_json ${OUT_FILE}`;
     let out: Record<string, unknown>;
     try {
-      out = (await runYosys(['-p', SCRIPT], { [IN_FILE]: content }, {
+      out = (await runYosys(['-p', script], files, {
         stdout: collect,
         stderr: collect,
       })) as Record<string, unknown>;

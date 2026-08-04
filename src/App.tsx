@@ -46,22 +46,37 @@ import { SymbolEditor } from './components/SymbolEditor';
 const registry = createDefaultRegistry();
 const generators = createDefaultGenerators();
 
-/** 隠し file input を開いてテキストを読む */
-const pickTextFile = (accept: string): Promise<{ content: string; fileName: string } | null> =>
+/** 隠し file input を開いてテキストを読む(multiple 指定で複数選択可) */
+const pickTextFiles = (
+  accept: string,
+  multiple = false,
+): Promise<{ content: string; fileName: string }[]> =>
   new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
+    input.multiple = multiple;
     input.onchange = async () => {
-      const file = input.files?.[0];
-      resolve(file ? { content: await file.text(), fileName: file.name } : null);
+      const files = [...(input.files ?? [])];
+      resolve(
+        await Promise.all(files.map(async (f) => ({ content: await f.text(), fileName: f.name }))),
+      );
     };
-    input.oncancel = () => resolve(null);
+    input.oncancel = () => resolve([]);
     input.click();
   });
 
+const pickTextFile = async (
+  accept: string,
+): Promise<{ content: string; fileName: string } | null> =>
+  (await pickTextFiles(accept))[0] ?? null;
+
 export default function App() {
   const [netlist, setNetlist] = useState<Netlist | null>(null);
+  /** 表示中ネットリストのファイル内容(HDL から生成した合成結果の保存用) */
+  const [netlistFile, setNetlistFile] = useState<{ content: string; fileName: string } | null>(
+    null,
+  );
   /** 階層パス(表示中モジュールは末尾)。例: ['alu_top', 'alu'] */
   const [modulePath, setModulePath] = useState<string[]>([]);
   const [diagram, setDiagram] = useState<LaidOutDiagram | null>(null);
@@ -86,6 +101,7 @@ export default function App() {
   const loadNetlist = useCallback(async (content: string, fileName?: string) => {
     try {
       const nl = await registry.import({ content, fileName });
+      setNetlistFile({ content, fileName: fileName ?? 'netlist.json' });
       setNetlist(nl);
       const top = nl.topModule ?? Object.keys(nl.modules)[0];
       setModulePath(top ? [top] : []);
@@ -102,20 +118,26 @@ export default function App() {
     if (picked) await loadNetlist(picked.content, picked.fileName);
   }, [loadNetlist]);
 
-  /** HDL を開き、ジェネレータ(Yosys WASM 等)でネットリストを生成して読み込む */
+  /**
+   * HDL を開き、ジェネレータ(Yosys WASM 等)でネットリストを生成して読み込む。
+   * 複数ファイルのデザインは Ctrl/Shift クリックでまとめて選択する
+   * (トップモジュールは Yosys の hierarchy -auto-top が推定)。
+   */
   const openHdl = useCallback(async () => {
     const accept = generators.acceptExtensions().map((ext) => `.${ext}`).join(',');
-    const picked = await pickTextFile(accept);
-    if (!picked) return;
+    const picked = await pickTextFiles(accept, true);
+    if (picked.length === 0) return;
     setError('');
     setNotice('ネットリストを生成中…(初回は WASM の読込に時間がかかります)');
     try {
       const result = await generators.generate({
-        fileName: picked.fileName,
-        content: picked.content,
+        fileName: picked[0].fileName,
+        content: picked[0].content,
+        extraFiles: picked.slice(1),
       });
       await loadNetlist(result.content, result.fileName);
-      setNotice(`${picked.fileName} からネットリストを生成しました`);
+      const names = picked.map((p) => p.fileName).join(', ');
+      setNotice(`${names} からネットリストを生成しました`);
     } catch (e) {
       setNotice('');
       setError((e as Error).message.slice(0, 300));
@@ -672,6 +694,18 @@ export default function App() {
           <>
             <span className="separator" />
             <button onClick={resetLayout}>自動配置</button>
+            <button
+              onClick={() => {
+                if (!netlistFile) return;
+                downloadBlob(
+                  new Blob([netlistFile.content], { type: 'application/json' }),
+                  netlistFile.fileName,
+                );
+              }}
+              title="表示中のネットリスト(HDL から生成した合成結果)を JSON で保存"
+            >
+              ネットリスト保存
+            </button>
             <button onClick={saveStyle}>スタイル保存</button>
             <button onClick={loadStyle}>スタイル読込</button>
             <button onClick={loadSymbols}>シンボル読込</button>

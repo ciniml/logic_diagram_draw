@@ -10,6 +10,8 @@
 export interface GenerateInput {
   fileName: string;
   content: string;
+  /** 複数ファイルからなるデザインの残りのファイル(fileName/content と同形式) */
+  extraFiles?: { fileName: string; content: string }[];
 }
 
 export interface GenerateResult {

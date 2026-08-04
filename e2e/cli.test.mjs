@@ -63,6 +63,26 @@ try {
     assert(svg.startsWith('<svg'), 'SVG で始まらない');
   });
 
+  await test('複数ファイル HDL + 合成結果の書き出し(--emit-netlist)', async () => {
+    const out = join(tmp, 'alu.svg');
+    const emitted = join(tmp, 'alu.json');
+    await runCli([
+      join(ROOT, 'samples/alu_top.sv'),
+      join(ROOT, 'samples/alu.sv'),
+      '--emit-netlist',
+      emitted,
+      '-o',
+      out,
+    ]);
+    const netlist = JSON.parse(readFileSync(emitted, 'utf8'));
+    assert('alu_top' in netlist.modules, '合成結果に alu_top がない');
+    assert(readFileSync(out, 'utf8').startsWith('<svg'), 'SVG で始まらない');
+    // 書き出したネットリストは再入力できる
+    const out2 = join(tmp, 'alu_reload.svg');
+    await runCli([emitted, '-o', out2]);
+    assert(readFileSync(out2, 'utf8').startsWith('<svg'), '再読込の SVG で始まらない');
+  });
+
   console.log('CLI スモーク: 全テスト成功');
 } catch (e) {
   console.error(`失敗:\n${e.stack}`);

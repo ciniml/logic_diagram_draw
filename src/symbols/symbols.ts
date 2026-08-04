@@ -251,6 +251,10 @@ const PRIMITIVE_LABELS: Record<string, string> = {
 export const resolveSymbol = (cellType: string): CellSymbol => {
   const label = PRIMITIVE_LABELS[cellType];
   if (label) return { label, showTypeName: false };
+  // パラメータ付きモジュール($paramod\alu\WIDTH=... / $paramod$<hash>\alu)は
+  // 基底モジュール名だけを表示する(パラメータ列は長大で箱が巨大化するため)
+  const paramod = /^\$paramod(?:\$[^\\]+)?\\([^\\]+)/.exec(cellType);
+  if (paramod) return { label: paramod[1], showTypeName: true };
   // 未知のプリミティブ($ 始まり)は型名をラベルに、下位モジュールも型名表示
   return { label: cellType.replace(/^\$/, ''), showTypeName: true };
 };

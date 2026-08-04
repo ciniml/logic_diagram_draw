@@ -48,7 +48,16 @@ Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ�
   .v/.sv を選ぶと `read_verilog -sv → hierarchy -auto-top → proc → opt_clean →
   write_json` を実行し、生成された Yosys JSON をインポートする。本体は動的
   import で遅延ロード。Vite では `optimizeDeps.exclude` が必要(vite.config.ts)。
-  動作確認用サンプル: `samples/counter.sv`。
+  **複数ファイルのデザイン**はファイル選択で Ctrl/Shift による複数選択
+  (`GenerateInput.extraFiles`、CLI は入力を並べる)でまとめて合成し、
+  トップは hierarchy -auto-top が推定する。入力ファイル名はスクリプトへ
+  埋め込まず連番の安全名(design_N.sv)に置き換える。
+  パラメータ付きモジュールの `$paramod...` 型名は基底モジュール名で表示する。
+  動作確認用サンプル: `samples/counter.sv`、複数ファイルは
+  `samples/alu_top.sv` + `samples/alu.sv`。
+  **合成結果の保存**: ツールバー「ネットリスト保存」で表示中のネットリスト
+  JSON をダウンロードできる(CLI は `--emit-netlist <file>`)。HDL から
+  生成した合成結果を保持しておけば、再合成なしで図を再現できる。
 - 外部で生成した JSON を「ネットリストを開く」から読む経路も従来どおり。
 - Veryl は公式トランスパイラで SystemVerilog へ変換してから読み込む想定
   (将来: Veryl 用ジェネレータの追加)。
