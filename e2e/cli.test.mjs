@@ -83,6 +83,31 @@ try {
     assert(readFileSync(out2, 'utf8').startsWith('<svg'), '再読込の SVG で始まらない');
   });
 
+  await test('未定義モジュールのブラックボックス扱い(方向推定)', async () => {
+    // alu.sv を渡さず alu_top.sv だけ合成 → alu はポート接続から向きを推定
+    const out = join(tmp, 'bbox.svg');
+    const emitted = join(tmp, 'bbox.json');
+    await runCli([join(ROOT, 'samples/alu_top.sv'), '--emit-netlist', emitted, '-o', out]);
+    const { createDefaultRegistry } = await import(join(ROOT, 'src/netlist/registry.ts'));
+    const { extractEdges } = await import(join(ROOT, 'src/netlist/connectivity.ts'));
+    const netlist = await createDefaultRegistry().import({
+      fileName: 'bbox.json',
+      content: readFileSync(emitted, 'utf8'),
+    });
+    const top = netlist.modules['alu_top'];
+    const alu = top.cells.find((c) => c.type === 'alu');
+    assert(alu, 'alu セルが見つからない');
+    const dirs = Object.fromEntries(alu.ports.map((p) => [p.name, p.direction]));
+    assert(dirs.y === 'output', `y が出力に推定されない: ${JSON.stringify(dirs)}`);
+    assert(
+      dirs.a === 'input' && dirs.b === 'input' && dirs.op === 'input',
+      `入力の推定が想定外: ${JSON.stringify(dirs)}`,
+    );
+    // 出力昇格により y → DFF のエッジが存在する
+    const fromAlu = extractEdges(top).filter((e) => e.from.cell === alu.name);
+    assert(fromAlu.length > 0, 'ブラックボックス出力からのエッジがない');
+  });
+
   console.log('CLI スモーク: 全テスト成功');
 } catch (e) {
   console.error(`失敗:\n${e.stack}`);

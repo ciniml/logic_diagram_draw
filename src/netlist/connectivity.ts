@@ -23,6 +23,44 @@ export interface Edge {
 const endpointKey = (e: Endpoint) => (e.cell !== undefined ? `c:${e.cell}:${e.port}` : `p:${e.port}`);
 
 /**
+ * 方向不明のセルポート(定義の無いモジュール = ブラックボックスの
+ * インスタンス等)の向きを、接続から推定してモジュールを書き換える。
+ *
+ * - 既知のドライバ(モジュール input / セル output)が居るビットへ繋がる
+ *   ポートは入力とみなす
+ * - 全ビットに誰もドライバが居ないポートは出力へ昇格し、そのビットの
+ *   ドライバとして登録する(以降の不明ポートは入力になる。ブラックボックス
+ *   同士の接続はセル定義順で先のものが出力になるヒューリスティック)
+ */
+export const inferUnknownPortDirections = (module: Module): void => {
+  const driven = new Set<BitId>();
+  for (const port of module.ports) {
+    if (port.direction === 'input' || port.direction === 'inout') {
+      for (const bit of port.bits) if (!isConstantBit(bit)) driven.add(bit);
+    }
+  }
+  for (const cell of module.cells) {
+    for (const p of cell.ports) {
+      if (p.direction === 'output' || p.direction === 'inout') {
+        for (const bit of p.bits) if (!isConstantBit(bit)) driven.add(bit);
+      }
+    }
+  }
+  for (const cell of module.cells) {
+    for (const p of cell.ports) {
+      if (p.direction !== 'unknown') continue;
+      const bits = p.bits.filter((b) => !isConstantBit(b));
+      if (bits.length > 0 && bits.every((b) => !driven.has(b))) {
+        p.direction = 'output';
+        for (const bit of bits) driven.add(bit);
+      } else {
+        p.direction = 'input';
+      }
+    }
+  }
+};
+
+/**
  * モジュールの接続をエッジ集合へ変換する。
  * ドライバ = モジュール input ポート、または セルの output ポート。
  * シンク = モジュール output ポート、または セルの input/unknown ポート。

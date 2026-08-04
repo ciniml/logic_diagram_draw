@@ -7,6 +7,7 @@
  */
 
 import type { Netlist } from './model';
+import { inferUnknownPortDirections } from './connectivity';
 
 export interface ImportInput {
   /** 判別のヒントに使うファイル名(任意) */
@@ -77,6 +78,10 @@ export class ImporterRegistry {
       );
     }
     const netlist = await importer.import(input);
+    // 定義の無いモジュール(ブラックボックス)のポート向きを接続から推定する
+    for (const module of Object.values(netlist.modules)) {
+      inferUnknownPortDirections(module);
+    }
     return {
       ...netlist,
       source: { importerId: importer.id, fileName: input.fileName },
