@@ -29,11 +29,32 @@ const FRONTENDS = [
   { id: 'verilog', read: (names: string[]) => `read_verilog -sv ${names.join(' ')}` },
 ];
 
+/** 端末色エスケープの除去(slang の診断はエラー表示用に色付きで出る) */
+const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '');
+
+/**
+ * エラー行(design_N.sv:行:桁)から該当ソース行の先頭識別子を取り、
+ * 定義が見つからないモジュール名の一覧を推定する。
+ */
+const findMissingModules = (log: string, contents: string[]): string[] => {
+  const found = new Set<string>();
+  const re = /design_(\d+)\.sv:(\d+):\d+: error: parameters on unknown blackboxes unsupported/g;
+  for (const m of log.matchAll(re)) {
+    const lines = contents[Number(m[1])]?.split('\n');
+    const line = lines?.[Number(m[2]) - 1] ?? '';
+    const ident = /^\s*([A-Za-z_][\w$]*)/.exec(line);
+    if (ident) found.add(ident[1]);
+  }
+  return [...found];
+};
+
 /** 既知の失敗パターンへの日本語ヒント */
-const errorHint = (log: string): string => {
+const errorHint = (log: string, contents: string[]): string => {
   if (/parameters on unknown blackboxes unsupported/.test(log)) {
+    const missing = findMissingModules(log, contents);
+    const who = missing.length > 0 ? `(対象: ${missing.join(', ')})` : '';
     return (
-      'ヒント: パラメータ付きで未定義モジュールをインスタンス化しています。' +
+      `ヒント: 定義が見つからないモジュールをパラメータ付きでインスタンス化しています${who}。` +
       'そのモジュールの定義(またはポート宣言だけのスタブ)のファイルも一緒に読み込んでください。\n'
     );
   }
@@ -72,8 +93,12 @@ export const yosysWasmGenerator: NetlistGenerator = {
     const decoder = new TextDecoder();
     // 複数ファイルはまとめて読み、hierarchy -auto-top にトップを推定させる
     const contents = [content, ...(extraFiles ?? []).map((f) => f.content)];
+    const originalNames = [fileName, ...(extraFiles ?? []).map((f) => f.fileName)];
     const names = contents.map((_, i) => inFileName(i));
     const files = Object.fromEntries(contents.map((c, i) => [inFileName(i), c]));
+    /** 表示用: 連番の内部ファイル名を元のファイル名へ戻す */
+    const toOriginalNames = (s: string): string =>
+      s.replace(/design_(\d+)\.sv/g, (all, i) => originalNames[Number(i)] ?? all);
 
     const failures: string[] = [];
     for (const frontend of FRONTENDS) {
@@ -90,13 +115,13 @@ export const yosysWasmGenerator: NetlistGenerator = {
           stderr: collect,
         })) as Record<string, unknown>;
       } catch (e) {
-        const log = logs.join('');
+        const log = stripAnsi(logs.join(''));
         const errorLines = log
           .split('\n')
           .filter((l) => /error/i.test(l))
           .slice(0, 6)
           .join('\n');
-        failures.push(`[${frontend.id}] ${(e as Error).message}\n${errorLines}`);
+        failures.push(`[${frontend.id}] ${(e as Error).message ?? String(e)}\n${errorLines}`);
         continue;
       }
       // 実行環境により文字列/バイト列のどちらでも返り得る
@@ -114,11 +139,13 @@ export const yosysWasmGenerator: NetlistGenerator = {
         log: logs.join('\n'),
       };
     }
+    // ヒント抽出は内部ファイル名(design_N.sv)のまま行い、表示は元の名前へ戻す
     const combined = failures.join('\n');
+    const display = toOriginalNames(combined);
     throw new NetlistGenerateError(
-      `Yosys failed:\n${errorHint(combined)}${combined}`,
+      `Yosys failed:\n${errorHint(combined, contents)}${display}`,
       'yosys-wasm',
-      combined,
+      display,
     );
   },
 };
