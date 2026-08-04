@@ -16,6 +16,36 @@ import {
 const OUT_FILE = 'out.json';
 const inFileName = (i: number) => `design_${i}.sv`;
 
+/**
+ * SystemVerilog フロントエンドは 2 段構え:
+ * 1. read_slang(yosys-slang): モダン SV(Veryl 生成コード等)に強く、
+ *    --ignore-unknown-modules で未定義モジュールをブラックボックス化できる。
+ *    ただしパラメータ付きの未定義モジュールは非対応(ハードエラー)。
+ * 2. read_verilog -sv: SV 対応は限定的だが、パラメータ付きの未定義
+ *    モジュールも許容する(従来動作)。
+ */
+const FRONTENDS = [
+  { id: 'slang', read: (names: string[]) => `read_slang --ignore-unknown-modules ${names.join(' ')}` },
+  { id: 'verilog', read: (names: string[]) => `read_verilog -sv ${names.join(' ')}` },
+];
+
+/** 既知の失敗パターンへの日本語ヒント */
+const errorHint = (log: string): string => {
+  if (/parameters on unknown blackboxes unsupported/.test(log)) {
+    return (
+      'ヒント: パラメータ付きで未定義モジュールをインスタンス化しています。' +
+      'そのモジュールの定義(またはポート宣言だけのスタブ)のファイルも一緒に読み込んでください。\n'
+    );
+  }
+  if (/implicit port connections but the module it instantiates is unknown/.test(log)) {
+    return (
+      'ヒント: `.*`(暗黙のポート接続)は相手モジュールの定義が無いと展開できません。' +
+      '定義ファイルも一緒に読み込んでください。\n'
+    );
+  }
+  return '';
+};
+
 type YowaspYosys = typeof import('@yowasp/yosys');
 
 /**
@@ -39,42 +69,56 @@ export const yosysWasmGenerator: NetlistGenerator = {
 
   async generate({ fileName, content, extraFiles }: GenerateInput): Promise<GenerateResult> {
     const { runYosys } = await loadYosys();
-    const logs: string[] = [];
     const decoder = new TextDecoder();
-    const collect = (bytes: Uint8Array | null) => {
-      if (bytes) logs.push(decoder.decode(bytes));
-    };
-    // 複数ファイルはまとめて read_verilog し、hierarchy -auto-top にトップを推定させる
+    // 複数ファイルはまとめて読み、hierarchy -auto-top にトップを推定させる
     const contents = [content, ...(extraFiles ?? []).map((f) => f.content)];
+    const names = contents.map((_, i) => inFileName(i));
     const files = Object.fromEntries(contents.map((c, i) => [inFileName(i), c]));
-    const script =
-      `read_verilog -sv ${contents.map((_, i) => inFileName(i)).join(' ')}; ` +
-      `hierarchy -auto-top; proc; opt_clean; write_json ${OUT_FILE}`;
-    let out: Record<string, unknown>;
-    try {
-      out = (await runYosys(['-p', script], files, {
-        stdout: collect,
-        stderr: collect,
-      })) as Record<string, unknown>;
-    } catch (e) {
-      throw new NetlistGenerateError(
-        `Yosys failed: ${(e as Error).message}\n${logs.slice(-8).join('\n')}`,
-        'yosys-wasm',
-        logs.join('\n'),
-      );
+
+    const failures: string[] = [];
+    for (const frontend of FRONTENDS) {
+      const logs: string[] = [];
+      const collect = (bytes: Uint8Array | null) => {
+        if (bytes) logs.push(decoder.decode(bytes));
+      };
+      const script =
+        `${frontend.read(names)}; hierarchy -auto-top; proc; opt_clean; write_json ${OUT_FILE}`;
+      let out: Record<string, unknown> | null = null;
+      try {
+        out = (await runYosys(['-p', script], files, {
+          stdout: collect,
+          stderr: collect,
+        })) as Record<string, unknown>;
+      } catch (e) {
+        const log = logs.join('');
+        const errorLines = log
+          .split('\n')
+          .filter((l) => /error/i.test(l))
+          .slice(0, 6)
+          .join('\n');
+        failures.push(`[${frontend.id}] ${(e as Error).message}\n${errorLines}`);
+        continue;
+      }
+      // 実行環境により文字列/バイト列のどちらでも返り得る
+      const raw = out?.[OUT_FILE];
+      const json =
+        typeof raw === 'string' ? raw : raw instanceof Uint8Array ? decoder.decode(raw) : null;
+      if (json === null) {
+        failures.push(`[${frontend.id}] Yosys produced no output`);
+        continue;
+      }
+      return {
+        content: json,
+        fileName: fileName.replace(/\.[^.]+$/, '') + '.json',
+        importerId: 'yosys-json',
+        log: logs.join('\n'),
+      };
     }
-    // 実行環境により文字列/バイト列のどちらでも返り得る
-    const raw = out?.[OUT_FILE];
-    const json =
-      typeof raw === 'string' ? raw : raw instanceof Uint8Array ? decoder.decode(raw) : null;
-    if (json === null) {
-      throw new NetlistGenerateError('Yosys produced no output', 'yosys-wasm', logs.join('\n'));
-    }
-    return {
-      content: json,
-      fileName: fileName.replace(/\.[^.]+$/, '') + '.json',
-      importerId: 'yosys-json',
-      log: logs.join('\n'),
-    };
+    const combined = failures.join('\n');
+    throw new NetlistGenerateError(
+      `Yosys failed:\n${errorHint(combined)}${combined}`,
+      'yosys-wasm',
+      combined,
+    );
   },
 };
