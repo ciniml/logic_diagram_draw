@@ -11,6 +11,7 @@ import {
 } from './layout/layout';
 import {
   SchematicView,
+  edgeStyleKey,
   type DiagramStyles,
   type GridSettings,
   type Selection,
@@ -501,6 +502,27 @@ export default function App() {
     return { cell, candidates, assigned };
   }, [singleNodeKey, netlist, moduleName, symbolCtx, styleDoc]);
 
+  /** 選択中ネットのビット幅(表示中エッジから引く) */
+  const selectionNetWidth = useMemo(() => {
+    if (selection?.kind !== 'net' || !diagram) return null;
+    const edge = diagram.edges.find((e) => !e.stub && edgeStyleKey(e) === selection.key);
+    return edge?.bitWidth ?? null;
+  }, [selection, diagram]);
+
+  /** 単一ノード選択時のポート一覧(名前・方向・ビット幅) */
+  const selectionPorts = useMemo(() => {
+    if (singleNodeKey === null) return null;
+    const module = netlist?.modules[moduleName];
+    if (!module) return null;
+    if (singleNodeKey.startsWith('port:')) {
+      const p = module.ports.find((mp) => `port:${mp.name}` === singleNodeKey);
+      return p ? [{ name: p.name, direction: p.direction, width: p.bits.length }] : null;
+    }
+    const cell = module.cells.find((c) => c.name === singleNodeKey);
+    if (!cell) return null;
+    return cell.ports.map((p) => ({ name: p.name, direction: p.direction, width: p.bits.length }));
+  }, [singleNodeKey, netlist, moduleName]);
+
   const setSelectionSymbol = useCallback(
     (symbolId: string) => {
       if (singleNodeKey === null) return;
@@ -910,6 +932,26 @@ export default function App() {
                 <>ノード {selection.keys.length} 個を選択中</>
               )}
             </div>
+            {selection.kind === 'net' && selectionNetWidth !== null && (
+              <div className="prop-row">
+                ビット幅
+                <code>{selectionNetWidth}</code>
+              </div>
+            )}
+            {selectionPorts && selectionPorts.length > 0 && (
+              <div className="prop-row port-list">
+                ポート
+                <span>
+                  {selectionPorts.map((p) => (
+                    <small key={p.name}>
+                      {p.direction === 'output' ? '▸' : p.direction === 'input' ? '▪' : '?'}{' '}
+                      {p.name}
+                      <b>[{p.width}]</b>
+                    </small>
+                  ))}
+                </span>
+              </div>
+            )}
             {selection.kind === 'node' && selection.keys.length >= 2 && (
               <div className="align-grid">
                 <button onClick={() => alignSelection('left')}>左揃え</button>

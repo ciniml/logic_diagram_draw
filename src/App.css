@@ -292,3 +292,18 @@ body,
   height: 100%;
   color: #999;
 }
+
+/* プロパティパネルのポート一覧 */
+.port-list span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.port-list b {
+  color: #2266aa;
+  margin-left: 2px;
+}

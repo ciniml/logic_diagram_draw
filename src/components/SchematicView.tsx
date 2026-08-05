@@ -696,7 +696,9 @@ const ModulePortBody = ({
         fill={fill ?? (isInput ? theme.portInFill : theme.portOutFill)}
         stroke={selected ? SELECT_COLOR : theme.nodeStroke}
         strokeWidth={selected ? theme.nodeStrokeWidth + 1 : theme.nodeStrokeWidth}
-      />
+      >
+        <title>{`${node.name}${(node.bitWidth ?? 1) > 1 ? ` [${node.bitWidth}]` : ''} (${isInput ? 'input' : 'output'})`}</title>
+      </polygon>
       <text x={cx} y={cy} dy="0.35em" textAnchor="middle" fontSize={11} fill="#222">
         {label ?? node.label}
       </text>

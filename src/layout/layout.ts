@@ -52,6 +52,8 @@ export interface LaidOutNode {
   inner?: boolean;
   /** 描画しないノード(座標保存のためだけに diagram へ含める) */
   hidden?: boolean;
+  /** 境界ポートのビット幅(kind が modulePort* のとき) */
+  bitWidth?: number;
   /** 箱の中央ラベル */
   label: string;
   x: number;
@@ -194,6 +196,8 @@ interface NodeMeta {
   orient?: Orient;
   label: string;
   portDirection?: 'input' | 'output' | 'inout' | 'unknown';
+  /** 境界ポートのビット幅 */
+  bitWidth?: number;
 }
 
 interface EdgeMeta {
@@ -391,6 +395,7 @@ export const layoutModule = async (
       label: port.name,
       orient,
       portDirection: port.direction,
+      bitWidth: port.bits.length,
     });
     // 接続点: 入力は矢羽の先端(東)、出力は末尾の平らな辺(西)
     const baseSide = port.direction === 'output' ? 'WEST' : 'EAST';
@@ -569,6 +574,7 @@ export const layoutModule = async (
         name: meta.name,
         orient: meta.orient,
         label: meta.label,
+        bitWidth: meta.bitWidth,
         ports: [],
       });
       continue;
