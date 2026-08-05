@@ -47,12 +47,18 @@ Yosys 以外のツール(他の合成ツール、EDIF、独自形式など)へ�
   (`@yowasp/yosys`、WASM 約 43MB)をブラウザ内で実行する。「HDL を開く」で
   .v/.sv を選ぶと `<フロントエンド> → hierarchy -auto-top → proc → opt_clean →
   write_json` を実行し、生成された Yosys JSON をインポートする。
-  フロントエンドは 2 段構え: まず `read_slang --ignore-unknown-modules`
+  フロントエンドは 3 段構え: まず `read_slang --ignore-unknown-modules`
   (yosys-slang。Veryl 生成コード等のモダン SV に強く、未定義モジュールを
   ブラックボックス化できるが、パラメータ付きの未定義モジュールは非対応)、
-  失敗したら `read_verilog -sv`(SV 対応は限定的だがパラメータ付き未定義
-  モジュールを許容)へフォールバックする。両方失敗時は既知パターンへの
-  日本語ヒント(定義/スタブを一緒に読む等)を付けてエラー表示する。本体は動的
+  次に `read_verilog -sv`(SV 対応は限定的だがパラメータ付き未定義
+  モジュールを許容)、最後に混成(複数ファイル時のみ: 各ファイルを
+  read_verilog で試し読みし、パースできないものだけ read_slang で読んで
+  同一デザインに合流。slang の全体エラボレーション時の WASM クラッシュ
+  上流バグの回避にもなる。slang が付ける top 属性は `setattr -mod -unset top`
+  で消してから auto-top)。全滅時は既知パターンへの日本語ヒント
+  (不足モジュール名の特定など)を付けてエラー表示する。
+  **zip 入力**: .v/.sv を含む zip を「HDL を開く」や CLI 入力に渡せる
+  (`src/netlist/archive.ts`、fflate で展開。階層は無視しファイル名のみ使用)。本体は動的
   import で遅延ロード。Vite では `optimizeDeps.exclude` が必要(vite.config.ts)。
   **複数ファイルのデザイン**はファイル選択で Ctrl/Shift による複数選択
   (`GenerateInput.extraFiles`、CLI は入力を並べる)でまとめて合成し、

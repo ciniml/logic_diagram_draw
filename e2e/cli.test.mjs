@@ -4,7 +4,7 @@
  * runCli を直接呼び、JSON 入力・スタイル適用(改名追従込み)・HDL 入力を確認する。
  * HDL は Yosys WASM(node_modules 同梱)を使うため初回は数十秒かかることがある。
  */
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,6 +106,21 @@ try {
     // 出力昇格により y → DFF のエッジが存在する
     const fromAlu = extractEdges(top).filter((e) => e.from.cell === alu.name);
     assert(fromAlu.length > 0, 'ブラックボックス出力からのエッジがない');
+  });
+
+  await test('zip 入力(複数 HDL を 1 ファイルにまとめて)', async () => {
+    const { zipSync, strToU8 } = await import('fflate');
+    const zipPath = join(tmp, 'design.zip');
+    writeFileSync(
+      zipPath,
+      zipSync({
+        'alu_top.sv': strToU8(readFileSync(join(ROOT, 'samples/alu_top.sv'), 'utf8')),
+        'src/alu.sv': strToU8(readFileSync(join(ROOT, 'samples/alu.sv'), 'utf8')),
+      }),
+    );
+    const out = join(tmp, 'zip.svg');
+    await runCli([zipPath, '-o', out]);
+    assert(readFileSync(out, 'utf8').startsWith('<svg'), 'SVG で始まらない');
   });
 
   console.log('CLI スモーク: 全テスト成功');

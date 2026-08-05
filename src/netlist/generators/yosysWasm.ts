@@ -17,12 +17,16 @@ const OUT_FILE = 'out.json';
 const inFileName = (i: number) => `design_${i}.sv`;
 
 /**
- * SystemVerilog フロントエンドは 2 段構え:
+ * SystemVerilog フロントエンドは 3 段構え:
  * 1. read_slang(yosys-slang): モダン SV(Veryl 生成コード等)に強く、
  *    --ignore-unknown-modules で未定義モジュールをブラックボックス化できる。
  *    ただしパラメータ付きの未定義モジュールは非対応(ハードエラー)。
  * 2. read_verilog -sv: SV 対応は限定的だが、パラメータ付きの未定義
  *    モジュールも許容する(従来動作)。
+ * 3. 混成(複数ファイル時の最終手段): 各ファイルを read_verilog で試し読みして
+ *    パースできないもの(Veryl 生成コード等)だけ read_slang へ回し、
+ *    同一デザインに両フロントエンドで読み込む。slang がデザイン全体を
+ *    エラボレーションする際の WASM クラッシュ(上流バグ)の回避にもなる。
  */
 const FRONTENDS = [
   { id: 'slang', read: (names: string[]) => `read_slang --ignore-unknown-modules ${names.join(' ')}` },
@@ -101,13 +105,13 @@ export const yosysWasmGenerator: NetlistGenerator = {
       s.replace(/design_(\d+)\.sv/g, (all, i) => originalNames[Number(i)] ?? all);
 
     const failures: string[] = [];
-    for (const frontend of FRONTENDS) {
+    /** 読み込みコマンド + 共通後段を 1 回実行。失敗は failures へ積んで null */
+    const runScript = async (id: string, readCmd: string): Promise<GenerateResult | null> => {
       const logs: string[] = [];
       const collect = (bytes: Uint8Array | null) => {
         if (bytes) logs.push(decoder.decode(bytes));
       };
-      const script =
-        `${frontend.read(names)}; hierarchy -auto-top; proc; opt_clean; write_json ${OUT_FILE}`;
+      const script = `${readCmd}; hierarchy -auto-top; proc; opt_clean; write_json ${OUT_FILE}`;
       let out: Record<string, unknown> | null = null;
       try {
         out = (await runYosys(['-p', script], files, {
@@ -121,16 +125,16 @@ export const yosysWasmGenerator: NetlistGenerator = {
           .filter((l) => /error/i.test(l))
           .slice(0, 6)
           .join('\n');
-        failures.push(`[${frontend.id}] ${(e as Error).message ?? String(e)}\n${errorLines}`);
-        continue;
+        failures.push(`[${id}] ${(e as Error).message ?? String(e)}\n${errorLines}`);
+        return null;
       }
       // 実行環境により文字列/バイト列のどちらでも返り得る
       const raw = out?.[OUT_FILE];
       const json =
         typeof raw === 'string' ? raw : raw instanceof Uint8Array ? decoder.decode(raw) : null;
       if (json === null) {
-        failures.push(`[${frontend.id}] Yosys produced no output`);
-        continue;
+        failures.push(`[${id}] Yosys produced no output`);
+        return null;
       }
       return {
         content: json,
@@ -138,6 +142,36 @@ export const yosysWasmGenerator: NetlistGenerator = {
         importerId: 'yosys-json',
         log: logs.join('\n'),
       };
+    };
+
+    for (const frontend of FRONTENDS) {
+      const result = await runScript(frontend.id, frontend.read(names));
+      if (result) return result;
+    }
+
+    // 第 3 戦略: フロントエンド混成。各ファイルを read_verilog で試し読みして
+    // パースできないもの(Veryl 生成コード等)だけ read_slang へ回す。
+    // slang が読んだモジュールに付く top 属性は消してから auto-top で選定する。
+    if (contents.length > 1) {
+      const verilogNames: string[] = [];
+      const slangNames: string[] = [];
+      for (const [i, name] of names.entries()) {
+        try {
+          await runYosys(['-p', `read_verilog -sv ${name}`], { [name]: contents[i] }, {});
+          verilogNames.push(name);
+        } catch {
+          slangNames.push(name);
+        }
+      }
+      if (verilogNames.length > 0 && slangNames.length > 0) {
+        const result = await runScript(
+          'mixed',
+          `read_slang ${slangNames.join(' ')}; ` +
+            `read_verilog -sv ${verilogNames.join(' ')}; ` +
+            'setattr -mod -unset top',
+        );
+        if (result) return result;
+      }
     }
     // ヒント抽出は内部ファイル名(design_N.sv)のまま行い、表示は元の名前へ戻す
     const combined = failures.join('\n');

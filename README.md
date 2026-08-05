@@ -20,7 +20,7 @@ npm run dev   # http://localhost:5173
 - 「ネットリストを開く」で Yosys `write_json` 形式の JSON を読み込む
   (`samples/counter.json`, `samples/alu_top.json` が試用サンプル)
 - 「HDL を開く」で .v/.sv を直接読み込む(ブラウザ内 Yosys でネットリスト生成)。
-  複数ファイルのデザインは Ctrl/Shift クリックでまとめて選択。
+  複数ファイルのデザインは Ctrl/Shift クリックでまとめて選択するか、zip で渡す。
   「ネットリスト保存」で合成結果の JSON を保存できる。
   定義の無いモジュールはポート接続から向きを推定したブラックボックスとして描画
 - 「サンプル読込」ボタンまたは `http://localhost:5173/?sample` で組み込みサンプルを表示
@@ -44,6 +44,7 @@ yosys -p "read_verilog foo.v; prep -top foo; write_json foo.json"
 diagram-cli design.json -s style.json -o out.svg
 diagram-cli design.sv --png -o out.png            # HDL 直接入力(内蔵 Yosys)
 diagram-cli top.sv sub.sv --emit-netlist top.json # 複数 HDL + 合成結果の保存
+diagram-cli design.zip                            # zip にまとめた HDL 一式
 ```
 
 開発環境では `npm run cli -- <入力> ...`([Bun](https://bun.sh) が必要)。

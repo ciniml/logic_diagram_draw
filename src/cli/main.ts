@@ -14,13 +14,15 @@ import { layoutModule } from '../layout/layout';
 import { emptyStyleDoc, parseStyleDoc, renameModuleStyles, type StyleDoc } from '../style/styleDoc';
 import { getModuleNodes } from '../style/styleDoc';
 import { reconcileStyle } from '../style/reconcile';
+import { extractHdlFromZip, isZipFileName } from '../netlist/archive';
 import { diagramStylesFromStyle, layoutInputsFromStyle } from '../style/toDiagram';
 import { createSymbolContext, parseSymbolLibrary } from '../symbols/symbols';
 import { diagramToSvgString } from '../export/exportImage';
 
 const USAGE = `使い方: diagram-cli <入力>... [オプション]
 
-入力: ネットリスト JSON(Yosys write_json)、または HDL(.v / .sv)。
+入力: ネットリスト JSON(Yosys write_json)、HDL(.v / .sv)、または
+      HDL をまとめた zip。
       HDL は複数ファイル指定可(トップモジュールは hierarchy -auto-top が推定)
 
 オプション:
@@ -85,10 +87,11 @@ const loadNetlist = async (
   inputPaths: string[],
   emitNetlist?: string,
 ): Promise<Netlist> => {
-  const files = inputPaths.map((p) => ({
-    fileName: basename(p),
-    content: readFileSync(p, 'utf8'),
-  }));
+  const files = inputPaths.flatMap((p) =>
+    isZipFileName(p)
+      ? extractHdlFromZip(new Uint8Array(readFileSync(p)))
+      : [{ fileName: basename(p), content: readFileSync(p, 'utf8') }],
+  );
   const generators = createDefaultGenerators();
   const importers = createDefaultRegistry();
   const isHdl = (f: { fileName: string; content: string }) => Boolean(generators.findFor(f));

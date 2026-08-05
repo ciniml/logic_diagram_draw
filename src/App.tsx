@@ -31,6 +31,7 @@ import {
   type StyleDoc,
 } from './style/styleDoc';
 import { computeCellHints, reconcileStyle } from './style/reconcile';
+import { extractHdlFromZip, isZipFileName } from './netlist/archive';
 import { diagramStylesFromStyle, layoutInputsFromStyle } from './style/toDiagram';
 import type { DiagramTheme } from './style/styleDoc';
 import {
@@ -46,30 +47,24 @@ import { SymbolEditor } from './components/SymbolEditor';
 const registry = createDefaultRegistry();
 const generators = createDefaultGenerators();
 
-/** 隠し file input を開いてテキストを読む(multiple 指定で複数選択可) */
-const pickTextFiles = (
-  accept: string,
-  multiple = false,
-): Promise<{ content: string; fileName: string }[]> =>
+/** 隠し file input を開いて File を選ばせる(multiple 指定で複数選択可) */
+const pickFiles = (accept: string, multiple = false): Promise<File[]> =>
   new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
     input.multiple = multiple;
-    input.onchange = async () => {
-      const files = [...(input.files ?? [])];
-      resolve(
-        await Promise.all(files.map(async (f) => ({ content: await f.text(), fileName: f.name }))),
-      );
-    };
+    input.onchange = () => resolve([...(input.files ?? [])]);
     input.oncancel = () => resolve([]);
     input.click();
   });
 
 const pickTextFile = async (
   accept: string,
-): Promise<{ content: string; fileName: string } | null> =>
-  (await pickTextFiles(accept))[0] ?? null;
+): Promise<{ content: string; fileName: string } | null> => {
+  const file = (await pickFiles(accept))[0];
+  return file ? { content: await file.text(), fileName: file.name } : null;
+};
 
 export default function App() {
   const [netlist, setNetlist] = useState<Netlist | null>(null);
@@ -120,13 +115,29 @@ export default function App() {
 
   /**
    * HDL を開き、ジェネレータ(Yosys WASM 等)でネットリストを生成して読み込む。
-   * 複数ファイルのデザインは Ctrl/Shift クリックでまとめて選択する
-   * (トップモジュールは Yosys の hierarchy -auto-top が推定)。
+   * 複数ファイルのデザインは Ctrl/Shift クリックでまとめて選択するか、
+   * .v/.sv を含む zip を選ぶ(トップは Yosys の hierarchy -auto-top が推定)。
    */
   const openHdl = useCallback(async () => {
-    const accept = generators.acceptExtensions().map((ext) => `.${ext}`).join(',');
-    const picked = await pickTextFiles(accept, true);
-    if (picked.length === 0) return;
+    const accept =
+      generators.acceptExtensions().map((ext) => `.${ext}`).join(',') + ',.zip';
+    const files = await pickFiles(accept, true);
+    if (files.length === 0) return;
+    let picked: { content: string; fileName: string }[];
+    try {
+      picked = (
+        await Promise.all(
+          files.map(async (f) =>
+            isZipFileName(f.name)
+              ? extractHdlFromZip(new Uint8Array(await f.arrayBuffer()))
+              : [{ content: await f.text(), fileName: f.name }],
+          ),
+        )
+      ).flat();
+    } catch (e) {
+      setError((e as Error).message);
+      return;
+    }
     setError('');
     setNotice('ネットリストを生成中…(初回は WASM の読込に時間がかかります)');
     try {
