@@ -123,7 +123,7 @@ try {
     assert(readFileSync(out, 'utf8').startsWith('<svg'), 'SVG で始まらない');
   });
 
-  await test('自動配置の品質(エッジがノード・ノード名を貫通しない、端点がピンに一致)', async () => {
+  await test('自動配置・ドラッグ後再配線の品質(エッジがノード・ノード名を貫通しない、端点がピンに一致)', async () => {
     const { createDefaultRegistry } = await import(join(ROOT, 'src/netlist/registry.ts'));
     const { layoutModule } = await import(join(ROOT, 'src/layout/layout.ts'));
     // 軸平行な線分と矩形の内部(1px 内側)の交差判定
@@ -134,11 +134,7 @@ try {
       }
       return a.x > x0 && a.x < x1 && Math.max(a.y, b.y) > y0 && Math.min(a.y, b.y) < y1;
     };
-    for (const name of ['counter', 'counter_v2', 'gates', 'alu_top']) {
-      const content = readFileSync(join(ROOT, `samples/${name}.json`), 'utf8');
-      const nl = await createDefaultRegistry().import({ fileName: `${name}.json`, content });
-      const mod = nl.modules[nl.topModule ?? Object.keys(nl.modules)[0]];
-      const d = await layoutModule(mod, undefined, undefined, undefined, false, undefined, 10);
+    const check = (name, d) => {
       const byKey = new Map(d.nodes.map((n) => [n.key, n]));
       for (const e of d.edges) {
         const pts = e.sections.flat();
@@ -166,6 +162,24 @@ try {
           const dist = Math.hypot(pt.x - (n.x + p.x), pt.y - (n.y + p.y));
           assert(dist <= 1.5, `${name}: ${e.id} の端点が ${ref.nodeKey}.${ref.port} から ${dist.toFixed(1)}px ずれ`);
         }
+      }
+      for (const n of d.nodes) {
+        assert(n.x + n.width <= d.width && n.y + n.height <= d.height, `${name}: ${n.key} が図の範囲外`);
+      }
+    };
+    for (const name of ['counter', 'counter_v2', 'gates', 'alu_top']) {
+      const content = readFileSync(join(ROOT, `samples/${name}.json`), 'utf8');
+      const nl = await createDefaultRegistry().import({ fileName: `${name}.json`, content });
+      const mod = nl.modules[nl.topModule ?? Object.keys(nl.modules)[0]];
+      const d = await layoutModule(mod, undefined, undefined, undefined, false, undefined, 10);
+      check(name, d);
+      // ドラッグ後の再配線: 全ノードの座標を保存し、各セルを 1 つずつ図の右外へ
+      // 移した配置で再レイアウトしても、配線がノードやノード名を貫通しない
+      const base = Object.fromEntries(d.nodes.map((n) => [n.key, { x: n.x, y: n.y }]));
+      for (const cell of d.nodes.filter((n) => n.kind === 'cell')) {
+        const positions = { ...base, [cell.key]: { x: d.width + 60, y: cell.y + 30 } };
+        const moved = await layoutModule(mod, positions, undefined, undefined, false, undefined, 10);
+        check(`${name}(${cell.key} を移動)`, moved);
       }
     }
   });

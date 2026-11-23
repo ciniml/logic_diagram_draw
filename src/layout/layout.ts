@@ -14,6 +14,7 @@ import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs';
 import type { BitId, Cell, Module } from '../netlist/model';
 import { extractEdges, type Endpoint } from '../netlist/connectivity';
+import { OrthoRouter, type Rect, type RouteEnd, type RouteRequest } from './router';
 import {
   createSymbolContext,
   resolveSymbol,
@@ -637,7 +638,9 @@ export const layoutModule = async (
    * ズレ量が同じなら経路ごと平行移動、異なる場合は端点のみ直交性を保って追従。
    * 内部ノード("親/子" キー)は親コンテナの移動量に従う。
    */
-  const applyDeltas = (delta: Map<string, Point>, smallOnly = false) => {
+  const applyDeltas = (delta: Map<string, Point>, smallOnly = false): Set<LaidOutEdge> => {
+    /** Z 字で仮に引き直したエッジ(後で障害物回避ルータに掛ける) */
+    const largeGap = new Set<LaidOutEdge>();
     const deltaOf = (key: string): Point => {
       const slash = key.indexOf('/');
       return delta.get(slash < 0 ? key : key.slice(0, slash)) ?? { x: 0, y: 0 };
@@ -708,7 +711,9 @@ export const layoutModule = async (
         e.sections = [[a, { x: midX, y: a.y }, { x: midX, y: b.y }, b]];
       }
       e.junctionPoints = undefined;
+      largeGap.add(e);
     }
+    return largeGap;
   };
 
   if (hasPositions) {
@@ -721,7 +726,7 @@ export const layoutModule = async (
       if (stored?.x === undefined || stored?.y === undefined) continue;
       delta.set(n.key, { x: stored.x - n.x, y: stored.y - n.y });
     }
-    applyDeltas(delta);
+    rerouteEdges(diagramOut, applyDeltas(delta));
   } else if (gridSnap && gridSnap > 0) {
     // 自動配置(保存座標なし)のときは、後処理でノード座標をグリッドへ丸める
     const g = gridSnap;
@@ -765,5 +770,137 @@ export const layoutModule = async (
       }
     }
   }
+  if (hasPositions) {
+    // 保存座標へ戻したノードや引き直した配線は ELK の算出した図の範囲を
+    // はみ出すことがあるため、実際の範囲(+ 余白)で図のサイズを取り直す
+    let maxX = 0;
+    let maxY = 0;
+    for (const n of diagramOut.nodes) {
+      if (n.hidden) continue;
+      const right = n.kind === 'cell' ? Math.max(n.x + n.width, n.x + n.name.length * LABEL_CHAR_W) : n.x + n.width;
+      maxX = Math.max(maxX, right);
+      maxY = Math.max(maxY, n.y + n.height);
+    }
+    for (const e of diagramOut.edges) {
+      for (const sec of e.sections) {
+        for (const p of sec) {
+          maxX = Math.max(maxX, p.x);
+          maxY = Math.max(maxY, p.y);
+        }
+      }
+    }
+    diagramOut.width = Math.max(diagramOut.width, maxX + 20);
+    diagramOut.height = Math.max(diagramOut.height, maxY + 20);
+  }
   return diagramOut;
+};
+
+/** ノード名ラベル(箱の左上外側、fontSize 9)の概算矩形 */
+const nameLabelRect = (n: LaidOutNode): Rect => ({
+  x: n.x,
+  y: n.y - LABEL_H - 2,
+  width: n.name.length * LABEL_CHAR_W,
+  height: LABEL_H,
+});
+
+/** 軸平行な線分が矩形の内部(1px 内側)を通るか。斜め線分は常に true */
+const segmentHitsRect = (a: Point, b: Point, r: Rect): boolean => {
+  const x0 = r.x + 1;
+  const x1 = r.x + r.width - 1;
+  const y0 = r.y + 1;
+  const y1 = r.y + r.height - 1;
+  if (Math.abs(a.y - b.y) < 0.5) {
+    return a.y > y0 && a.y < y1 && Math.max(a.x, b.x) > x0 && Math.min(a.x, b.x) < x1;
+  }
+  if (Math.abs(a.x - b.x) < 0.5) {
+    return a.x > x0 && a.x < x1 && Math.max(a.y, b.y) > y0 && Math.min(a.y, b.y) < y1;
+  }
+  return true;
+};
+
+/**
+ * ノード移動後に使えなくなった経路を障害物回避ルータで引き直す。
+ * 対象: Z 字で仮置きしたエッジ(forced)と、ノード・ノード名ラベルを
+ * 貫通している・斜め線分を含むエッジ。それ以外の経路は ELK の結果を保ち、
+ * 占有として登録して新しい経路が重ならないようにする。
+ * 展開コンテナの内部エッジは子図側で処理済みのため対象外。
+ */
+const rerouteEdges = (diagram: LaidOutDiagram, forced: Set<LaidOutEdge>) => {
+  const top = diagram.nodes.filter((n) => !n.hidden && !n.inner);
+  const nodeByKey = new Map(diagram.nodes.map((n) => [n.key, n]));
+  const obstacles: { key: string; rect: Rect }[] = [];
+  for (const n of top) {
+    obstacles.push({ key: n.key, rect: n });
+    if (n.kind === 'cell' && !n.expanded) obstacles.push({ key: n.key, rect: nameLabelRect(n) });
+  }
+  const netOf = (e: LaidOutEdge) => `${e.from.nodeKey}\u0000${e.from.port ?? ''}`;
+  const isInner = (e: LaidOutEdge) => e.stub || e.from.nodeKey.includes('/') || e.to.nodeKey.includes('/');
+
+  const needsReroute = (e: LaidOutEdge): boolean => {
+    if (forced.has(e)) return true;
+    const pts = e.sections.flat();
+    for (let i = 0; i + 1 < pts.length; i++) {
+      for (const o of obstacles) {
+        // シンボル内部のピン(MUX の S など)へ入る端の線分は自ノードを通ってよい
+        const own =
+          (i === 0 && o.key === e.from.nodeKey) ||
+          (i === pts.length - 2 && o.key === e.to.nodeKey);
+        if (!own && segmentHitsRect(pts[i], pts[i + 1], o.rect)) return true;
+      }
+    }
+    return false;
+  };
+
+  const endOf = (ref: EdgeNodeRef): RouteEnd | null => {
+    const n = nodeByKey.get(ref.nodeKey);
+    if (!n) return null;
+    if (n.kind === 'cell') {
+      const port = n.ports.find((p) => p.name === ref.port);
+      if (!port) return null;
+      return { p: { x: n.x + port.x, y: n.y + port.y }, side: port.side, node: n };
+    }
+    const pin = boundaryPinOffset(n);
+    if (n.hidden) {
+      return { p: { x: n.x + pin.x, y: n.y + pin.y }, side: n.kind === 'modulePortIn' ? 'east' : 'west' };
+    }
+    // 矢羽のピンは外縁上にあるので、最も近い辺をピンの向きとする
+    const dists: [number, RouteEnd['side']][] = [
+      [pin.x, 'west'],
+      [n.width - pin.x, 'east'],
+      [pin.y, 'north'],
+      [n.height - pin.y, 'south'],
+    ];
+    dists.sort((a, b) => a[0] - b[0]);
+    return { p: { x: n.x + pin.x, y: n.y + pin.y }, side: dists[0][1], node: n };
+  };
+
+  const targets: { e: LaidOutEdge; req: RouteRequest }[] = [];
+  const kept: LaidOutEdge[] = [];
+  for (const e of diagram.edges) {
+    if (isInner(e) || !needsReroute(e)) {
+      kept.push(e);
+      continue;
+    }
+    const from = endOf(e.from);
+    const to = endOf(e.to);
+    if (!from || !to) {
+      kept.push(e);
+      continue;
+    }
+    targets.push({ e, req: { from, to, net: netOf(e) } });
+  }
+  if (targets.length === 0) return;
+
+  const router = new OrthoRouter(
+    obstacles.map((o) => o.rect),
+    targets.map((t) => t.req),
+  );
+  for (const e of kept) for (const sec of e.sections) router.addOccupied(sec, netOf(e));
+  const paths = router.routeAll(targets.map((t) => t.req));
+  targets.forEach(({ e }, k) => {
+    const path = paths[k];
+    if (!path) return; // 経路なし: 仮置き(Z 字 or 元の経路)のまま
+    e.sections = [path];
+    e.junctionPoints = undefined;
+  });
 };
