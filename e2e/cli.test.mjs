@@ -123,6 +123,53 @@ try {
     assert(readFileSync(out, 'utf8').startsWith('<svg'), 'SVG で始まらない');
   });
 
+  await test('自動配置の品質(エッジがノード・ノード名を貫通しない、端点がピンに一致)', async () => {
+    const { createDefaultRegistry } = await import(join(ROOT, 'src/netlist/registry.ts'));
+    const { layoutModule } = await import(join(ROOT, 'src/layout/layout.ts'));
+    // 軸平行な線分と矩形の内部(1px 内側)の交差判定
+    const hits = (a, b, r) => {
+      const x0 = r.x + 1, x1 = r.x + r.width - 1, y0 = r.y + 1, y1 = r.y + r.height - 1;
+      if (Math.abs(a.y - b.y) < 0.5) {
+        return a.y > y0 && a.y < y1 && Math.max(a.x, b.x) > x0 && Math.min(a.x, b.x) < x1;
+      }
+      return a.x > x0 && a.x < x1 && Math.max(a.y, b.y) > y0 && Math.min(a.y, b.y) < y1;
+    };
+    for (const name of ['counter', 'counter_v2', 'gates', 'alu_top']) {
+      const content = readFileSync(join(ROOT, `samples/${name}.json`), 'utf8');
+      const nl = await createDefaultRegistry().import({ fileName: `${name}.json`, content });
+      const mod = nl.modules[nl.topModule ?? Object.keys(nl.modules)[0]];
+      const d = await layoutModule(mod, undefined, undefined, undefined, false, undefined, 10);
+      const byKey = new Map(d.nodes.map((n) => [n.key, n]));
+      for (const e of d.edges) {
+        const pts = e.sections.flat();
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const [a, b] = [pts[i], pts[i + 1]];
+          assert(
+            Math.abs(a.x - b.x) < 0.5 || Math.abs(a.y - b.y) < 0.5,
+            `${name}: 斜めの線分 ${e.id}`,
+          );
+          for (const n of d.nodes) {
+            // シンボル内部のピン(MUX の S など)へ入る端の線分は自ノードを通ってよい
+            const own = (i === 0 && n.key === e.from.nodeKey) ||
+              (i === pts.length - 2 && n.key === e.to.nodeKey);
+            if (!own) assert(!hits(a, b, n), `${name}: ${e.id} が ${n.key} を貫通`);
+            if (n.kind === 'cell') {
+              const label = { x: n.x, y: n.y - 13, width: n.name.length * 5.2, height: 11 };
+              assert(!hits(a, b, label), `${name}: ${e.id} が ${n.key} のノード名を貫通`);
+            }
+          }
+        }
+        for (const [ref, pt] of [[e.from, pts[0]], [e.to, pts[pts.length - 1]]]) {
+          const n = byKey.get(ref.nodeKey);
+          const p = ref.port !== null && n?.kind === 'cell' && n.ports.find((q) => q.name === ref.port);
+          if (!p) continue;
+          const dist = Math.hypot(pt.x - (n.x + p.x), pt.y - (n.y + p.y));
+          assert(dist <= 1.5, `${name}: ${e.id} の端点が ${ref.nodeKey}.${ref.port} から ${dist.toFixed(1)}px ずれ`);
+        }
+      }
+    }
+  });
+
   console.log('CLI スモーク: 全テスト成功');
 } catch (e) {
   console.error(`失敗:\n${e.stack}`);

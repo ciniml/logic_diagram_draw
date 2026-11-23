@@ -109,6 +109,9 @@ export interface ExpandOptions {
 /** ポートの縦ピッチ(グリッドの倍数) */
 const PORT_PITCH = 20;
 const CHAR_W = 7.5;
+/** ノード名ラベル(fontSize 9)の 1 文字幅の概算と高さ */
+const LABEL_CHAR_W = 5.2;
+const LABEL_H = 12;
 /** グリッド単位(ノード寸法・ポート位置をこの倍数に載せる) */
 const GRID = 10;
 const ceilGrid = (v: number) => Math.ceil(v / GRID) * GRID;
@@ -378,7 +381,20 @@ export const layoutModule = async (
     const key = styleKeyOfCell(cell.name);
     const cd = childDiagrams.get(cell.name);
     const node = cd ? buildContainerCell(cell, cd) : buildPlainCell(cell);
-    children.push({ ...node, ...(positions?.[key] ?? {}) });
+    // ノード名ラベル(箱の左上の外側に描く)の領域を ELK に知らせ、配線や
+    // 他ノードがラベルへ重ならないよう間隔を確保させる(描画には使わない)
+    const nameLabel: ElkNode['labels'] = cd
+      ? undefined
+      : [{ text: cell.name, width: cell.name.length * LABEL_CHAR_W, height: LABEL_H }];
+    children.push({
+      ...node,
+      labels: nameLabel,
+      layoutOptions: {
+        ...node.layoutOptions,
+        'elk.nodeLabels.placement': '[OUTSIDE, V_TOP, H_LEFT]',
+      },
+      ...(positions?.[key] ?? {}),
+    });
   }
 
   for (const port of module.ports) {
@@ -621,7 +637,7 @@ export const layoutModule = async (
    * ズレ量が同じなら経路ごと平行移動、異なる場合は端点のみ直交性を保って追従。
    * 内部ノード("親/子" キー)は親コンテナの移動量に従う。
    */
-  const applyDeltas = (delta: Map<string, Point>) => {
+  const applyDeltas = (delta: Map<string, Point>, smallOnly = false) => {
     const deltaOf = (key: string): Point => {
       const slash = key.indexOf('/');
       return delta.get(slash < 0 ? key : key.slice(0, slash)) ?? { x: 0, y: 0 };
@@ -651,8 +667,30 @@ export const layoutModule = async (
       }
       if (e.sections.length === 0) continue;
       const gap = Math.max(Math.abs(df.x - dt.x), Math.abs(df.y - dt.y));
-      if (gap <= 5) {
-        // 小さなズレ: 端点のみ追従(ELK の経路形状を保持)
+      if (smallOnly || gap <= 5) {
+        // 小さなズレ: 端点のみ追従(ELK の経路形状を保持)。
+        // 1 本の直線(2 点)で両端のズレが直交方向に異なる場合は、
+        // 中点に小さな段差を入れて直交性を保つ
+        const only = e.sections.length === 1 && e.sections[0].length === 2;
+        if (only) {
+          const [a0, b0] = e.sections[0];
+          const a = { x: a0.x + df.x, y: a0.y + df.y };
+          const b = { x: b0.x + dt.x, y: b0.y + dt.y };
+          const horiz = Math.abs(a0.y - b0.y) < 0.5;
+          if (horiz && Math.abs(a.y - b.y) >= 0.5) {
+            const mx = (a.x + b.x) / 2;
+            e.sections = [[a, { x: mx, y: a.y }, { x: mx, y: b.y }, b]];
+            continue;
+          }
+          if (!horiz && Math.abs(a.x - b.x) >= 0.5) {
+            const my = (a.y + b.y) / 2;
+            e.sections = [[a, { x: a.x, y: my }, { x: b.x, y: my }, b]];
+            continue;
+          }
+          // 2 点の線に moveEnd を両端から掛けると同じズレが二重に効くため直接置く
+          e.sections = [[a, b]];
+          continue;
+        }
         moveEnd(e.sections[0], true, df);
         moveEnd(e.sections[e.sections.length - 1], false, dt);
         continue;
@@ -695,7 +733,9 @@ export const layoutModule = async (
         y: Math.round(n.y / g) * g - n.y,
       });
     }
-    applyDeltas(delta);
+    // 丸めのズレは最大 g/2 だが、両端が逆向きに丸められると差は g 近くになる。
+    // Z 字の引き直しは障害物を考慮しないため、ここでは常に端点追従で済ませる
+    applyDeltas(delta, true);
   }
   // 矢羽ノードの実ピンへエッジ端点を吸着する(ELK はポート矩形外縁へ端点を
   // 付けるため、そのままだと数 px の隙間が見える)
